@@ -204,7 +204,7 @@ const DeviceApply = (() => {
       try {
         port.postMessage({
           op: 'start', url: run.job.url, profile: details(user.profile), answers, pdf,
-          dryRun: run.dryRun, auto: user.search.mode === 'auto' && !run.dryRun
+          dryRun: run.dryRun, auto: user.search.mode === 'auto' && !run.dryRun && !run.job.freshness?.changed
         });
       } catch { done(); }
     });
@@ -246,6 +246,14 @@ const DeviceApply = (() => {
         continue;
       }
       run.job = job;
+      paint(run, 'Checking the employer listing…');
+      const listing = await FreshJobs.verify(job, signal);
+      check(run);
+      if (listing.freshness.closed) {
+        run.notes.push(`${job.company}: this job is no longer listed. No application started.`);
+        continue;
+      }
+      run.job = listing;
       if (!run.dryRun && (!user.profile?.email || /@example\.com$/i.test(user.profile.email))) {
         throw new Error('Add your own contact email before submitting.');
       }

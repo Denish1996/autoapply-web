@@ -504,7 +504,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid color-mix(in srgb
   #device-panel[hidden] {display:none}
   #device-panel .card {border-top:3px solid var(--brand, #24459c)}
 </style>
-<script src="./device-v1.js"></script>
+<script src="./fresh-jobs-v1.js"></script>
+<script src="./device-v1.js?feed=1"></script>
 <div class="toasts" id="toasts"></div>
 
 <script>
@@ -645,7 +646,7 @@ function offFeed(D, q) {
   rows.sort((a, b) => (q.get("sort") === "newest" ? when(b) - when(a) || (b.score ?? 0) - (a.score ?? 0) : (b.score ?? 0) - (a.score ?? 0) || when(b) - when(a)));
   const sr = D.summary?.search ?? {}; // search terms as the server works them out (match.js searchTerms)
   const terms = [...new Set([...(sr.keywords ?? []), ...(sr.strictTitles ? [] : sr.titleInclude ?? [])].map((x) => String(x).trim()).filter(Boolean))];
-  return { ...all, terms, view, total: rows.length, rows: rows.slice(0, 300), counts: { all: base.length, foryou: base.filter(forYou).length, saved: saved.length } };
+  return { ...all, terms, view, total: rows.length, rows: rows.slice(0, 2000), counts: { all: base.length, foryou: base.filter(forYou).length, saved: saved.length } };
 }
 async function offApi(path, opts) {
   const method = (opts.method ?? "GET").toUpperCase();
@@ -1343,7 +1344,7 @@ async function saveAndRetryHere(body, retry) {
 // A bar at the top of the Queue: how many are ready, how many wait on an answer, and the one button.
 function queueBar(rows) {
   if (!rows.length) return "";
-  const ready = rows.filter((j) => !["submitted", "needs_input"].includes(j.status)).length;
+  const ready = rows.filter((j) => !j.freshness?.closed && !["submitted", "needs_input"].includes(j.status)).length;
   const waiting = rows.filter((j) => j.status === "needs_input").length;
   const wait = waiting ? `${waiting} waiting for your answer in <a class="l" data-tab="questions">For you</a>` : "";
   return `<div class="qbar"><div style="min-width:0"><b>${ready ? `${ready} job${ready === 1 ? "" : "s"} ready to apply` : "Nothing ready to apply yet"}</b>
@@ -1352,7 +1353,7 @@ function queueBar(rows) {
 }
 document.addEventListener("click", (e) => {
   if (e.target.id !== "applyQueue") return;
-  const ids = (S.queueRows ?? []).filter((j) => !["submitted", "needs_input"].includes(j.status)).map((j) => j.id);
+  const ids = (S.queueRows ?? []).filter((j) => !j.freshness?.closed && !["submitted", "needs_input"].includes(j.status)).map((j) => j.id);
   applyMany(ids, { queue: true });
 });
 
@@ -1553,7 +1554,10 @@ function mailSection(j) {
 // ---------------- drawer ----------------
 function closeDrawer() { $("#drawer").innerHTML = ""; }
 async function openJob(id) {
-  const j = await api(`${U()}/jobs/${encodeURIComponent(id)}`);
+  const owner = S.userId;
+  const raw = await api(`${U()}/jobs/${encodeURIComponent(id)}`);
+  const j = FreshJobs.inspect(raw, !!OFF);
+  if (owner !== S.userId) return;
   S.drawerJob = j;
   const r = (f) => `/api${U()}/receipts/${encodeURIComponent(id)}/${encodeURIComponent(f)}`;
   const imgs = j.receipts.filter((f) => f.endsWith(".png"));
@@ -1563,6 +1567,7 @@ async function openJob(id) {
   $("#drawer").innerHTML = `<div class="drawer-bg" onclick="closeDrawer()"></div><div class="drawer">
     <div class="row"><div style="flex:1"><h1>${esc(j.title)}</h1><div class="muted">${esc(j.company)} · ${esc(j.location ?? "")} · <a href="${esc(j.url)}" target="_blank" rel="noopener">View posting ${ICON.ext}</a></div></div><button class="btn sm ghost" onclick="closeDrawer()" aria-label="Close">${ICON.x}</button></div>
     <div class="row" style="margin-top:12px">${j.score != null ? `<span class="chip matched">${j.score}% match</span>` : ""}${statusChip(j.status)}${j.status === "submitted" ? stageChip(j.stage) : ""}${j.ats && isAdmin() ? `<span class="chip">${esc(j.ats)}</span>` : ""}</div>
+    <p id="postingCheck" class="muted" style="font-size:13px">${esc(FreshJobs.when(j))} · ${esc(FreshJobs.badge(j))}</p>
     ${whyBox(j)}
     <div class="row" style="margin-top:14px">${explain(j)?.actions.length ? actionButtons(j).replace(/<button class="btn sm primary" data-act="apply"[^]*?<\/button>/, "") : actionButtons(j)}${j.status === "submitted" ? `${stageSelect(j)}<button class="btn sm ghost" data-act="undo" data-id="${esc(j.id)}">Mark as not applied</button>` : ""}</div>
     <div id="peopleBox">${peopleSection(j)}</div>
@@ -1572,8 +1577,19 @@ async function openJob(id) {
     ${answers?.answers?.length ? `<h2>Answers given</h2><div class="qa">${answers.answers.map((a) => `<div><span class="muted">${esc(a.question)}</span><span>${a.answer == null ? `<span class="muted">Not answered</span>` : esc(Array.isArray(a.answer) ? a.answer[0] : a.answer)}${a.source === "claude" ? ` <span class="chip">AI</span>` : a.source === "judgment" ? ` <span class="chip">best judgment</span>` : a.source === "learned" ? ` <span class="chip">from memory</span>` : ""}</span></div>`).join("")}</div>` : ""}
     ${docs.length ? `<h2>Documents</h2><div class="row">${docs.map((f) => `<a class="btn sm" target="_blank" href="${r(f)}">${esc(f)}</a>`).join("")}</div>` : ""}
     ${imgs.length ? `<h2>Screenshots</h2>` + imgs.map((f) => `<div class="muted" style="font-size:12px">${esc(f.replace(".png", ""))}</div><a target="_blank" href="${r(f)}"><img loading="lazy" src="${r(f)}" alt="${esc(f)}"></a>`).join("") : ""}
-    ${j.description ? `<h2>Job description</h2><pre>${esc(j.description)}</pre>` : ""}
+    ${j.description ? `<h2>Saved job description</h2><pre>${esc(j.description)}</pre>` : ""}
   </div>`;
+  if (!OFF && j.status !== 'submitted') {
+    FreshJobs.verify(raw).then(latest => {
+      const check = $('#postingCheck');
+      if (!check || S.drawerJob !== j || S.userId !== owner) return;
+      check.textContent = `${FreshJobs.when(latest)} · ${FreshJobs.badge(latest)}`;
+      if (latest.freshness.changed) check.textContent += ` — ${latest.title}, ${latest.location}. Check the employer page for current requirements.`;
+      if (latest.freshness.closed) {
+        $('#drawer').querySelectorAll('[data-act="apply"], [data-act="dry"], [data-act="anyway"]').forEach(button => { button.disabled = true; });
+      }
+    });
+  }
 }
 window.openJob = openJob; window.closeDrawer = closeDrawer;
 
@@ -1687,14 +1703,14 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.q
 // Jobs: every job that fits the search terms; For you: strong matches; Saved: bookmarked. Search-term chips edit the
 // person's search (used by Find new jobs too); filters narrow the list; the side panel shows applied / in progress / up next.
 // Filters are remembered per person (and Exclude words are saved to their preferences, so searches skip them too).
-const FEED_DEFAULT = { view: "all", days: 0, loc: [], workplace: "", companies: [], exclude: [], min: 0, sort: "", maxexp: 0, visa: false, noclear: false, emp: [], pay: 0, degree: "", all: false };
+const FEED_DEFAULT = { view: "all", days: 0, verified: false, titleOnly: false, loc: [], workplace: "", companies: [], exclude: [], min: 0, sort: "newest", maxexp: 0, visa: false, noclear: false, emp: [], pay: 0, degree: "", all: false };
 function loadFeed() { try { return { ...FEED_DEFAULT, ...JSON.parse(store.get(`aa.feed.${S.userId}`) || "{}") }; } catch { return { ...FEED_DEFAULT }; } }
 function saveFeed() { store.set(`aa.feed.${S.userId}`, JSON.stringify(S.feed)); }
 const agoText = (t) => { const ms = Date.now() - Date.parse(t); if (!t || Number.isNaN(ms)) return ""; const m = Math.floor(ms / 60e3), h = Math.floor(m / 60), d = Math.floor(h / 24); return m < 2 ? "1 minute ago" : m < 60 ? `${m} minutes ago` : h < 24 ? `${h} hour${h > 1 ? "s" : ""} ago` : d === 1 ? "1 day ago" : d < 30 ? `${d} days ago` : `${Math.floor(d / 30)} months ago`; };
 const logoFor = (name = "?") => { let h = 0; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360; const ini = name.replace(/[^A-Za-z0-9 ]/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?"; return `<div class="clogo" style="background:hsl(${h} 55% 45%)" title="${esc(name)}">${esc(ini)}</div>`; };
 function feedQuery() {
-  const f = S.feed, p = new URLSearchParams({ view: f.view });
-  for (const k of ["sort", "days", "min", "workplace", "maxexp", "pay", "degree"]) if (f[k]) p.set(k, f[k]);
+  const f = S.feed, p = new URLSearchParams({ view: f.view, limit: 2000 });
+  for (const k of ["sort", "min", "workplace", "maxexp", "pay", "degree"]) if (f[k]) p.set(k, f[k]);
   for (const k of ["loc", "companies", "exclude", "emp"]) if (f[k].length) p.set(k, f[k].join(","));
   if (f.visa) p.set("visa", "1"); if (f.noclear) p.set("noclear", "1"); if (f.all) p.set("all", "1");
   return p.toString();
@@ -1703,6 +1719,8 @@ const EMP = [["fulltime", "Full-time"], ["contract", "Contract"], ["parttime", "
 // filter row: [id, kind, label(f)] — "multi" menus apply each tick at once and stay open; "one" menus close on pick
 const FILTERS = [
   ["days", "one", (f) => f.days ? (f.days === 1 ? "Past 24 hours" : `Past ${f.days} days`) : "Date"],
+  ["verified", "toggle", () => "Verified open"],
+  ["titleOnly", "toggle", () => "Title matches only"],
   ["all", "toggle", () => "Show jobs without Auto Apply"],
   ["loc", "multi", () => "Location"],
   ["workplace", "one", (f) => f.workplace ? { remote: "Remote", hybrid: "Hybrid", onsite: "On-site" }[f.workplace] : "Workplace"],
@@ -1744,6 +1762,10 @@ VIEWS.jobs = async (v) => {
       <button class="pillbtn" id="addOwn">＋ Add your own job</button></div>
     <div class="filters" id="filters">${FILTERS.map(([id, kind]) => kind === "toggle" ? `<button class="fchip-btn" data-toggle="${id}"></button>`
       : `<details class="fchip" data-f="${id}" data-kind="${kind}"><summary></summary><div class="pop ${kind === "multi" ? "msel" : ""}" data-pop="${id}"></div></details>`).join("")}</div>
+    <div class="row" style="gap:8px;margin:8px 0 10px">
+      <span class="muted" id="freshState" role="status" style="font-size:12px;flex:1">Loading jobs…</span>
+      <button class="btn sm" type="button" id="refreshJobs">Refresh jobs</button>
+    </div>
     <div class="linkrow" id="linkrow"></div>
     <div id="feedList"></div>
     <div class="leftpill" id="leftpill"></div>
@@ -1765,7 +1787,11 @@ VIEWS.jobs = async (v) => {
     if (/^https?:\/\//.test(val)) { toast("Reading the job and scoring it…"); return startTask({ type: "addjob", url: val }); }
     if (!S.feedData.terms.some((t) => t.toLowerCase() === val.toLowerCase())) saveTerms([...S.feedData.terms, val]);
   };
-  $("#hSearch").onclick = () => modal({ title: "Search for new jobs?", body: `AutoApply searches every employer board it knows plus your own companies for: <b>${S.feedData.terms.map(esc).join(", ") || "all roles"}</b>.`, ok: "Search now" }).then((ok) => ok && startTask({ type: "discover" }));
+  $("#refreshJobs").onclick = $("#hSearch").onclick = () => {
+    if (OFF) return toast("Reconnect to refresh jobs.", true);
+    refreshFeed(false, true);
+    searchBoards(true);
+  };
   $("#addOwn").onclick = () => { const u = prompt("Paste the job posting link (https://…)"); if (u && /^https?:\/\//.test(u.trim())) { toast("Reading the job and scoring it…"); startTask({ type: "addjob", url: u.trim() }); } else if (u) toast("Paste a full job link (https://…)", true); };
   // filter row (delegated, so it survives refreshes)
   const fl = $("#filters");
@@ -1803,10 +1829,10 @@ VIEWS.jobs = async (v) => {
     setTimeout(() => dt.querySelector(".pop input[data-search], .pop input[data-wordin]")?.focus(), 0);
   }));
   $("#linkrow").onclick = (e) => {
-    if (e.target.id === "clearF") { Object.assign(f, { days: 0, loc: [], workplace: "", companies: [], min: 0, maxexp: 0, visa: false, noclear: false, emp: [], pay: 0, degree: "", all: false }); saveFeed(); refreshFeed(); }
+    if (e.target.id === "clearF") { Object.assign(f, { days: 0, verified: false, titleOnly: false, loc: [], workplace: "", companies: [], min: 0, maxexp: 0, visa: false, noclear: false, emp: [], pay: 0, degree: "", all: false }); saveFeed(); refreshFeed(); }
     if (e.target.id === "useMine") { Object.assign(f, { loc: [] }); saveFeed(); toast("Using your saved search"); refreshFeed(); }
     if (e.target.id === "tune") $("#askIn")?.focus();
-    if (e.target.id === "top5") applyMany(S.feedData.rows.filter((j) => (j.score ?? 0) >= S.user.search.minScore).sort((a, b) => (b.score ?? 0) - (a.score ?? 0)).slice(0, 5).map((j) => j.id));
+    if (e.target.id === "top5") applyMany(S.feedData.rows.filter((j) => !j.freshness.changed && (j.score ?? 0) >= S.user.search.minScore).sort((a, b) => (b.score ?? 0) - (a.score ?? 0)).slice(0, 5).map((j) => j.id));
   };
   $("#feedList").onclick = async (e) => {
     const send = e.target.closest("[data-send]"), save = e.target.closest("[data-save]"), nope = e.target.closest("[data-nope]");
@@ -1885,18 +1911,107 @@ async function askAutoApply() {
 
 /** Fetch the feed for the current filters and repaint only what depends on it (no page reload). */
 let feedSeq = 0;
-async function refreshFeed(quiet) {
-  if (S.tab !== "jobs" || !$("#feedList")) return;
+let feedIdleTimer = null;
+let feedWake = 0;
+const refreshingProfiles = new Set();
+function refreshKey() {
+  return `aa.lastBoardSearch.${S.userId}`;
+}
+function searchRunning() {
+  return S.tasks.some(t => t.user === S.userId && t.type === 'discover' && t.status === 'running');
+}
+async function searchBoards(manual = false) {
+  const owner = S.userId;
+  if (OFF || !owner || !navigator.onLine || S.tab !== 'jobs') return;
+  if (refreshingProfiles.has(owner) || searchRunning()) return;
+  const key = refreshKey();
+  const previous = Number(store.get(key)) || 0;
+  if (!manual && Date.now() - previous < 30 * 60000) return;
+  refreshingProfiles.add(owner);
+  store.set(key, String(Date.now()));
+  try {
+    const jobs = await api(`/tasks?user=${encodeURIComponent(owner)}`);
+    if (S.userId !== owner || S.tab !== 'jobs') return;
+    if (jobs.some(task => task.status === 'running' && ['discover', 'autopilot'].includes(task.type))) {
+      pollTasks(true);
+      return;
+    }
+    // Discovery only. Do not rescore or reset the user's saved and applied jobs.
+    await api(`${U()}/tasks`, { method: 'POST', body: { type: 'discover', limit: 500 } });
+    if (owner === S.userId) pollTasks(true);
+  } catch (error) {
+    if (manual) fail(error);
+    else if (owner === S.userId && $('#freshState')) $('#freshState').textContent = 'Could not update the search. Use Refresh jobs to try again.';
+  } finally {
+    refreshingProfiles.delete(owner);
+  }
+}
+function checkSearchAge(data) {
+  clearTimeout(feedIdleTimer);
+  if (OFF || document.hidden || !S.user?.resumes?.length || !data.terms?.length || searchRunning()) return;
+  const at = Date.parse(data.lastSearch?.at || '') || 0;
+  const terms = data.lastSearch?.terms;
+  const changed = Array.isArray(terms) && JSON.stringify(terms) !== JSON.stringify(data.terms);
+  if (!changed && Date.now() - at < 4 * 3600000) return;
+  const owner = S.userId;
+  feedIdleTimer = setTimeout(() => {
+    if (owner !== S.userId || S.tab !== 'jobs' || document.hidden || document.body.classList.contains('applying-on-device')) return;
+    searchBoards();
+  }, 1600);
+}
+function wakeFeed() {
+  if (S.tab !== 'jobs' || !S.userId || OFF || document.hidden || !navigator.onLine || !$('#feedList')) return;
+  if (document.body.classList.contains('applying-on-device') || Date.now() - feedWake < 60000) return;
+  refreshFeed(true);
+}
+setInterval(wakeFeed, 5 * 60000);
+document.addEventListener('visibilitychange', wakeFeed);
+window.addEventListener('online', wakeFeed);
+
+async function refreshFeed(quiet, force = false) {
+  const list = $('#feedList');
+  if (S.tab !== 'jobs' || !list) return;
   const seq = ++feedSeq;
-  if (!quiet) $("#feedList").classList.add("loading"); // quiet: live updates during a search, no fade
-  let d;
-  try { d = await api(`${U()}/feed?${feedQuery()}`); } catch (e) { $("#feedList").classList.remove("loading"); return fail(e); }
-  if (seq !== feedSeq || !$("#feedList")) return; // a newer refresh is on its way
+  const owner = S.userId;
+  const isCurrent = () => seq === feedSeq && owner === S.userId && list === $('#feedList');
+  if (!quiet) list.classList.add('loading');
+  let data;
+  try {
+    data = await api(`${U()}/feed?${feedQuery()}`, { cache: 'no-store' });
+  } catch (error) {
+    if (!isCurrent()) return;
+    list.classList.remove('loading');
+    if ($('#freshState')) $('#freshState').textContent = 'Unable to refresh. Showing the last loaded list.';
+    return fail(error);
+  }
+  if (!isCurrent()) return;
+  feedWake = Date.now();
+  checkSearchAge(data);
+  const checks = OFF ? null : FreshJobs.batch(data.rows, force);
+  const draw = checking => {
+    const d = FreshJobs.filter(data, S.feed, !!OFF);
+    d.counts = { ...d.counts, foryou: d.rows.filter(row => row.score >= S.user.search.minScore).length };
+    if (S.feed.view === 'all') d.counts.all = d.total;
+    const stamp = data.lastSearch?.at;
+    const last = stamp && Number.isFinite(Date.parse(stamp)) ? `Last search ${new Date(stamp).toLocaleString()}` : 'No recent search recorded';
+    const status = OFF ? 'Offline copy' : checking ? 'Checking employers…' : `${d.verified} verified open`;
+    const limited = d.sourceTotal > d.sourceCount ? `Showing results from ${d.sourceCount} of ${d.sourceTotal} records` : '';
+    $('#freshState').textContent = [last, status, d.removed ? `${d.removed} no longer listed` : '', limited].filter(Boolean).join(' · ');
+    $('#refreshJobs').disabled = !!OFF || searchRunning();
+    paintFeed(d, checking);
+  };
+  draw(!!checks);
+  if (checks) {
+    await checks;
+    if (isCurrent()) draw(false);
+  }
+}
+function paintFeed(d, checking) {
   S.feedData = d;
   S.jobsById = Object.fromEntries(d.rows.map((j) => [j.id, j]));
   if (S.feedCount !== d.counts.all) { S.feedCount = d.counts.all; renderNav(); }
   const f = S.feed, s = S.user.search, st = S.user.stats;
-  const strong = (j) => (j.score ?? 0) >= s.minScore;
+  const strong = (j) => !j.freshness.changed && (j.score ?? 0) >= s.minScore;
   // views
   $("#views").innerHTML = [["all", "Jobs"], ["foryou", "Top matches"]].map(([k, l]) => `<button data-view="${k}" class="${f.view === k ? "on" : ""}">${l}${"" }${k === "foryou" && d.counts.foryou ? `<span class="badge">${d.counts.foryou}</span>` : ""}</button>`).join("");
   // search terms
@@ -1913,19 +2028,19 @@ async function refreshFeed(quiet) {
     dt.querySelector(".pop").innerHTML = kind === "one" ? ONE[id].map(([k, l]) => `<button data-one="${id}" data-v="${k}" class="${String(f[id] ?? "") === String(k) ? "on" : ""}">${l}${String(f[id] ?? "") === String(k) ? '<span class="tick">✓</span>' : ""}</button>`).join("") : multiMenu(id, d);
     const q = S.feedUi.q[id]; if (q) { const inp = dt.querySelector("[data-search]"); if (inp) { inp.value = q; inp.dispatchEvent(new Event("input", { bubbles: true })); } }
   }
-  const filtersOn = FILTERS.some(([id, kind]) => kind !== "toggle" && id !== "sort" && id !== "exclude" && filterOn(f, id)) || f.all || f.visa || f.noclear;
+  const filtersOn = FILTERS.some(([id, kind]) => kind !== "toggle" && id !== "sort" && id !== "exclude" && filterOn(f, id)) || f.all || f.verified || f.titleOnly || f.visa || f.noclear;
   $("#linkrow").innerHTML = `${filtersOn ? `<a class="l strong" id="clearF">Clear filters</a>` : `<span class="muted">Clear filters</span>`}<a class="l muted" id="useMine">Use my search</a><a class="l strong" id="tune">Ask AutoApply to tune this</a>
     <span class="spacer"></span><span class="muted">${d.total} job${d.total === 1 ? "" : "s"}</span>${f.view === "saved" ? "" : d.rows.filter(strong).length ? `<button class="blackbtn" id="top5">Apply to the top ${Math.min(5, d.rows.filter(strong).length)}</button>` : ""}`;
   // the list
   $("#feedList").innerHTML = (d.rows.length ? `<div class="jlist">${d.rows.map((j) => `<div class="jrow" data-open="${esc(j.id)}">${logoFor(j.company)}
       <div class="jmain"><div class="jt">${esc(j.title)}</div>
-        <div class="jm">${esc(j.company)} · ${j.locCount > 1 ? `${j.locCount} Locations` : esc(String(j.location ?? "").split(/\s*[·;|]\s*/)[0].slice(0, 60))}${/remote/i.test(j.location ?? "") ? " · Remote" : /hybrid/i.test(j.location ?? "") ? " · Hybrid" : ""}${j.postedAt ? ` · ${agoText(j.postedAt)}` : ""}${j.pay ? ` · ${esc(j.pay)}` : ""}
+        <div class="jm">${esc(j.company)} · ${j.locCount > 1 ? `${j.locCount} Locations` : esc(String(j.location ?? "").split(/\s*[·;|]\s*/)[0].slice(0, 60))}${/remote/i.test(j.location ?? "") ? " · Remote" : /hybrid/i.test(j.location ?? "") ? " · Hybrid" : ""} · ${esc(FreshJobs.when(j))} · <span style="font-weight:600" class="${j.freshness.live ? 'good' : ''}">${esc(FreshJobs.badge(j))}</span>${j.pay ? ` · ${esc(j.pay)}` : ""}
           ${j.status === "needs_input" && f.view === "saved" ? `<span class="chip needs_input">Waiting for your answer in For you</span>` : j.status !== "matched" ? statusChip(j.status) : ""}${!j.autoApply ? `<span class="chip">Apply yourself</span>` : ""}</div>
-        <div class="jk">${j.score != null ? `<span class="${strong(j) ? "good" : ""}">${j.score}% match</span>` : ""}${j.matched?.length ? ` · matches ${j.matched.slice(0, 4).map(esc).join(", ")}` : ""}</div></div>
+        <div class="jk">${j.freshness.changed ? "Review updated listing" : j.score != null ? `<span class="${strong(j) ? "good" : ""}">${j.score}% match</span>` : ""}${!j.freshness.changed && j.matched?.length ? ` · ${FreshJobs.matchesTitle(j, j.matched) ? "title match" : "keyword match"}: ${j.matched.slice(0, 4).map(esc).join(", ")}` : ""}</div></div>
       <button class="tbtn queue ${j.saved ? "on" : ""}" data-save="${esc(j.id)}" data-on="${j.saved ? 1 : 0}" title="${j.saved ? "Remove from your queue" : "Add to your queue, then apply to all of them in one click"}">${j.saved ? "✓ In queue" : "＋ Queue"}</button>
       <button class="tbtn nope" data-nope="${esc(j.id)}" title="Hide this job and show others">Not interested</button>
       <button class="tbtn send" data-send="${esc(j.id)}" title="Apply for me"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M21 3 10 14M21 3l-7 18-4-7-7-4 18-7Z"/></svg>Apply for me</button></div>`).join("")}</div>`
-    : `<div class="card empty"><div class="big">${ICON.search}</div><p>${f.view === "saved" ? "Your queue is empty. Press <b>＋ Queue</b> on the jobs you want, then <b>Apply to all</b> here and AutoApply applies to every one of them. Questions only you can answer wait in For you." : d.counts.all ? "No jobs match these filters."
+    : `<div class="card empty"><div class="big">${ICON.search}</div><p>${f.view === "saved" ? "Your queue is empty. Press <b>＋ Queue</b> on the jobs you want, then <b>Apply to all</b> here and AutoApply applies to every one of them. Questions only you can answer wait in For you." : checking ? "Checking current employer postings…" : d.sourceCount || d.counts.all ? "No open jobs match these filters. Adjust the filters or refresh jobs."
       : d.lastSearch && !d.lastSearch.newMatches ? `<b>${esc(d.lastSearch.message)}</b><br><span class="muted" style="font-size:13px">Last searched ${esc(agoText(d.lastSearch.at))}.${d.lastSearch.busy ? " A few company sites were busy and are searched again next time." : ""}</span>`
       : "No jobs yet. Add a job title or skill above, like data analyst or python, then search. AutoApply looks through every employer board it knows, plus your own companies."}</p>
       ${f.view !== "saved" && !d.counts.all && d.lastSearch?.hint ? searchHint(d.lastSearch).replace('class="row"', 'class="row" style="justify-content:center;margin-top:8px"') : ""}</div>`);
@@ -1971,18 +2086,25 @@ S.track = store.get("aa.track") || "all";
 // back in Jobs. Jobs that applied leave the queue by themselves.
 VIEWS.queue = async (v) => {
   const d = await api(`${U()}/feed?view=saved&all=1&limit=1000`);
-  const rows = S.queueRows = d.rows;
+  if (!v.isConnected) return;
+  const checks = OFF ? null : FreshJobs.batch(d.rows);
+  const drawQueue = () => {
+  const rows = S.queueRows = d.rows.map(row => FreshJobs.inspect(row, !!OFF));
   const row = (j) => `<div class="jrow qrow" data-open="${esc(j.id)}">${logoFor(j.company)}
       <div class="jmain"><div class="jt">${esc(j.title)}</div>
         <div class="jm">${esc(j.company)}${j.location ? ` · ${esc(String(j.location).split(/\s*[·;|]\s*/)[0].slice(0, 60))}` : ""}${j.pay ? ` · ${esc(j.pay)}` : ""}
           ${j.status === "needs_input" ? `<span class="chip needs_input">Waiting for your answer in For you</span>` : j.status !== "matched" ? statusChip(j.status) : ""}${!j.autoApply ? `<span class="chip">Apply yourself</span>` : ""}</div>
-        ${j.score != null ? `<div class="jk"><span class="${(j.score ?? 0) >= S.user.search.minScore ? "good" : ""}">${j.score}% match</span></div>` : ""}
+        <div class="jk">${esc(FreshJobs.when(j))} · ${esc(FreshJobs.badge(j))}</div>
+      ${j.score != null && !j.freshness.changed ? `<div class="jk"><span class="${(j.score ?? 0) >= S.user.search.minScore ? "good" : ""}">${j.score}% match</span></div>` : ""}
         ${["failed", "needs_input"].includes(j.status) ? whyBox(j, { compact: true }) : ""}</div>
       <button class="tbtn nope" data-unqueue="${esc(j.id)}" title="Take it out of the queue; it goes back to Jobs">Remove</button>
-      <button class="tbtn send" data-send="${esc(j.id)}" title="Apply to this one now"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M21 3 10 14M21 3l-7 18-4-7-7-4 18-7Z"/></svg>Apply for me</button></div>`;
+      <button class="tbtn send" ${j.freshness.closed ? 'disabled' : ''} data-send="${esc(j.id)}" title="Apply to this one now"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M21 3 10 14M21 3l-7 18-4-7-7-4 18-7Z"/></svg>Apply for me</button></div>`;
   v.innerHTML = `<h1>Queue</h1><p class="sub">Jobs you picked to apply to. Apply to all of them in one click; remove a job to put it back in Jobs.</p>
     ${rows.length ? `${queueBar(rows)}<div class="card" style="padding:4px 16px"><div class="jlist">${rows.map(row).join("")}</div></div>`
       : `<div class="card empty"><div class="big">${ICON.clipboard}</div><p>Your queue is empty. In <a class="l" data-tab="jobs">Jobs</a>, press <b>＋ Queue</b> on the jobs you want and they move here. Then press <b>Apply to all</b>.</p></div>`}`;
+  };
+  drawQueue();
+  if (checks) checks.then(() => { if (v.isConnected && S.tab === 'queue') drawQueue(); });
   v.onclick = async (e) => {
     const un = e.target.closest("[data-unqueue]"), send = e.target.closest("[data-send]");
     if (un) {
