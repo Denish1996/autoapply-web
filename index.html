@@ -497,6 +497,14 @@ input:focus, select:focus, textarea:focus { outline: 2px solid color-mix(in srgb
 <div id="drawer"></div>
 <div id="modal"></div>
 <div class="taskpanel" id="taskpanel"></div>
+<div class="taskpanel" id="device-panel" hidden></div>
+<style>
+  .applying-on-device #busy, .applying-on-device #taskpanel {display:none!important}
+  #device-panel {z-index: 45}
+  #device-panel[hidden] {display:none}
+  #device-panel .card {border-top:3px solid var(--brand, #24459c)}
+</style>
+<script src="./device-v1.js"></script>
 <div class="toasts" id="toasts"></div>
 
 <script>
@@ -508,32 +516,23 @@ const store = { get: (k) => { try { return localStorage.getItem(k); } catch { re
 // server is (its Cloudflare address) and the session token travels in an Authorization header.
 const HOSTED = /\.github\.io$/.test(location.hostname) || !!document.querySelector('meta[name="autoapply-hosted"]'); // the offline test page sets this
 let API = "";
-let localWorker = !HOSTED && ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
-const localURL = "http://127.0.0.1:3210/";
-const clientNotice = () => localWorker ? "" : `<div class="card"><div class="row">
-  <div style="flex:1"><b>Run applications on your computer</b><p class="muted">Start the client, then search and apply in your local dashboard. Profiles and history are separate. Switch off cloud Autopilot here before switching computers.</p></div>
-  <a class="btn primary" href="${localURL}" target="_blank" rel="noopener noreferrer">Open local dashboard</a></div></div>`;
-let cloudOptIn = false;
+const clientNotice = () => `<div id="device-notice">${DeviceApply.notice()}</div>`;
 const authHeader = () => { const t = HOSTED && store.get("aa.token"); return t ? { authorization: `Bearer ${t}` } : {}; };
 async function api(path, opts = {}) {
-  const startsWork = opts.method === "POST" && (/\/tasks$/.test(path) ||
-    (path.endsWith("/inbox") && opts.body?.retry) || path.startsWith("/health/canary/"));
-  const enablesSchedule = opts.method === "PUT" && path.endsWith("/search") && opts.body?.autopilot?.enabled;
-  if (OFF && (startsWork || enablesSchedule)) {
-    throw new Error(`Open the client at ${localURL} to run jobs. Nothing was queued.`);
+  // Fail closed: do not send Apply jobs to the application server. The server
+  // still provides account data, job search, documents and tracker updates.
+  if (opts.method === "POST" && /\/tasks$/.test(path)) {
+    if (!["discover", "addjob", "contacts", "tailor"].includes(opts.body?.type)) {
+      throw new Error("Applications run only in this browser. No server job was started.");
+    }
+    if (OFF) throw new Error("Reconnect to start this task.");
   }
-  if (!localWorker && enablesSchedule && !S.user?.search?.autopilot?.enabled) {
-    throw new Error(`Turn on Autopilot in the local dashboard at ${localURL} instead.`);
+  if (opts.method === "POST" && path.endsWith("/inbox") && opts.body?.retry) {
+    throw new Error("Save your answers and retry on this device.");
   }
-  if (startsWork && !localWorker && !cloudOptIn) {
-    const useCloud = await modal({
-      title: "Run on your computer",
-      body: `Start the AutoApply client and <a class="l" href="${localURL}" target="_blank" rel="noopener noreferrer">open your local dashboard</a>. Start the task there using your local profile.<br><br>Only choose cloud if you want this tab to send tasks to the hosted server until you reload.`,
-      ok: "Use cloud in this tab",
-      cancel: "Cancel"
-    });
-    if (!useCloud) throw new Error("No task was started.");
-    cloudOptIn = true;
+  if (opts.method === "PUT" && path.endsWith("/search") && opts.body?.autopilot?.enabled &&
+      (OFF || !S.user?.search?.autopilot?.enabled)) {
+    throw new Error("Server Autopilot is not available for device applications.");
   }
   if (OFF) return offApi(path, opts);
   let res;
@@ -866,7 +865,7 @@ document.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-aimode]"); if (b) {
     try { S.user = await api(`${U()}/search`, { method: "PUT", body: { ...S.user.search, aiMode: b.dataset.aimode } }); renderClaudeSwitch(); toast({ off: "AI is off", ask: "AI only when you allow it", auto: "AI may be used automatically" }[b.dataset.aimode]); if (S.tab === "profile") render(); } catch (err) { fail(err); }
   }
-  if (e.target.id === "signOut") { await api("/auth/logout", { method: "POST", body: {} }).catch(() => {}); store.set("aa.token", ""); store.set("aa.sb", ""); location.reload(); }
+  if (e.target.id === "signOut") { DeviceApply.stop(); await api("/auth/logout", { method: "POST", body: {} }).catch(() => {}); store.set("aa.token", ""); store.set("aa.sb", ""); location.reload(); }
 });
 
 // The account menu behind the initials: Profile, Job preferences, AI & settings, (owner) family and online access.
@@ -1047,6 +1046,7 @@ window.newUser = newUser;
 
 // ---------------- tasks ----------------
 async function startTask(body) {
+  if (body.type === 'run' || body.type === 'apply') return DeviceApply.start(body);
   try { await api(`${U()}/tasks`, { method: "POST", body }); pollTasks(true); }
   catch (err) { fail(err); }
 }
@@ -1316,20 +1316,27 @@ async function ensureReady(jobIds) {
 }
 
 async function applyForMe(id, { dry } = {}) {
-  const j = S.jobsById?.[id] ?? await api(`${U()}/jobs/${encodeURIComponent(id)}`);
-  const resumeId = document.querySelector(`[data-resume-for="${CSS.escape(id)}"]`)?.value || j.resumeId;
+  if (!await DeviceApply.available()) return;
+  const owner = S.userId;
+  const resumeId = document.querySelector(`[data-resume-for="${CSS.escape(id)}"]`)?.value;
   if (!dry && !(await ensureReady([id]))) return;
-  // One click: no confirmation — AutoApply fills and submits the application by itself.
-  if (!dry && !OFF) toast(`Applying to ${j.title} at ${j.company}…`);
-  startTask({ type: "run", jobIds: [id], resumeId, dryRun: !!dry });
+  if (owner === S.userId) return startTask({ type: "run", jobIds: [id], resumeId, dryRun: !!dry });
 }
-async function applyMany(ids, { queue } = {}) {
+async function applyMany(ids) {
   if (!ids.length) return toast("No jobs to apply to", true);
-  if (!(await ensureReady(ids))) return;
-  const left = Math.max(0, (S.user.search.dailyCap ?? 0) - (S.user.stats?.submittedToday ?? 0));
-  if (!OFF) toast(`Applying to ${Math.min(ids.length, left || ids.length)} job${ids.length > 1 ? "s" : ""}…${ids.length > left && left ? ` The other ${ids.length - left} stay in your queue for tomorrow (daily limit).` : ""}`);
-  // a queue runs without stopping to ask: questions only the person can answer go to For you, the rest carry on
-  startTask({ type: "run", jobIds: ids, unattended: !!queue });
+  if (!await DeviceApply.available()) return;
+  const owner = S.userId;
+  if (!(await ensureReady(ids)) || owner !== S.userId) return;
+  return startTask({ type: "run", jobIds: ids });
+}
+// Save answers on the server, never ask it to apply for us.
+async function saveAndRetryHere(body, retry) {
+  const owner = S.userId;
+  const result = await api(`${U()}/inbox`, { method: 'POST', body: { ...body, retry: false } });
+  if (retry && owner === S.userId && result.requeued?.length && !OFF) {
+    applyMany(result.requeued).catch(fail);
+  }
+  return result;
 }
 // The queue: jobs the person picked. One button applies to all of them; jobs waiting on an answer are left out until
 // the answer is given in For you (then they're retried by themselves).
@@ -1825,7 +1832,11 @@ VIEWS.jobs = async (v) => {
   $("#fside").addEventListener("click", async (e) => {
     if (e.target.id === "apToggle") {
       const s = S.user.search;
-      try { S.user = await api(`${U()}/search`, { method: "PUT", body: { ...s, autopilot: { ...(s.autopilot ?? { everyHours: 6, minScore: 80 }), enabled: !s.autopilot?.enabled } } }); toast(S.user.search.autopilot?.enabled ? `Autopilot on: every ${S.user.search.autopilot.everyHours} h it finds jobs and applies to ${S.user.search.autopilot.minScore}%+ matches` : "Autopilot off"); refreshFeed(); } catch (err) { fail(err); }
+      try {
+        S.user = await api(`${U()}/search`, { method: "PUT", body: { ...s, autopilot: { ...s.autopilot, enabled: false } } });
+        toast('Cloud Autopilot off');
+        render();
+      } catch (error) { fail(error); }
     }
     if (e.target.id === "askGo") askAutoApply();
     const o = e.target.closest("[data-open]"); if (o) openJob(o.dataset.open);
@@ -1923,7 +1934,7 @@ async function refreshFeed(quiet) {
   // side panel (the ask box keeps what's typed)
   const askVal = $("#askIn")?.value ?? "";
   $("#fside").innerHTML = `
-    <div class="sbox plain"><div class="srow"><div><div class="sname">AutoApply</div><div class="muted sstat"><span class="sdot ${s.autopilot?.enabled ? "on" : ""}"></span>${s.autopilot?.enabled ? "Applying on my own" : "Not applying on my own"} · <a class="l" id="apToggle">${s.autopilot?.enabled ? "Turn off" : "Turn on"}</a></div></div><div class="orb"></div></div></div>
+    <div class="sbox plain"><div class="srow"><div><div class="sname">AutoApply</div><div class="muted sstat">${s.autopilot?.enabled ? 'Cloud Autopilot is on · <a class="l" id="apToggle">Turn off</a>' : 'Apply runs on this device'}</div></div><div class="orb"></div></div></div>
     <div class="sbox plain"><div class="shead">Applied<a class="l" data-tab="applications">See all</a></div>${d.side.applied.slice(0, 4).map((a) => `<div class="sitem" data-open="${esc(a.id)}">${logoFor(a.company)}<div><b>${esc(a.title)}</b><div class="muted">${esc(a.company)}</div></div><span class="stamp">${ICON.check}Sent</span></div>`).join("") || `<span class="muted" style="font-size:12.5px">Nothing yet</span>`}</div>
     <div class="sbox plain"><div class="shead">In progress${d.side.inProgress.length ? `<button class="blackbtn sm" data-tab="applications">Review all</button>` : ""}</div>${d.side.inProgress.map((a) => `<div class="sitem" data-open="${esc(a.id)}">${logoFor(a.company)}<div><b>${esc(a.title)}</b><div class="muted">${esc(a.company)}</div></div><span class="${a.status === "needs_input" ? "warn" : "muted"}">${esc(a.status === "applying" ? "Applying…" : a.status === "filled" ? "Ready to submit" : STATUS[a.status] ?? a.status)}</span></div>`).join("") || `<div class="muted" style="font-size:12.5px">Nothing in progress</div>`}</div>
     <div class="sbox plain"><div class="shead">Up next</div>${d.side.upNext.map((a) => `<div class="sitem" data-open="${esc(a.id)}">${logoFor(a.company)}<div><b>${esc(a.title)}</b><div class="muted">${esc(a.company)}</div></div><span class="muted">${a.score}%</span></div>`).join("") || `<div class="muted" style="font-size:12.5px">Strong matches show up here</div>`}</div>
@@ -2231,11 +2242,11 @@ VIEWS.preferences = async (v) => {
       <label class="f"><span>Minimum match score</span><input id="minScore" type="number" min="0" max="100" value="${s.minScore}"><small>0–100. Higher means fewer, closer matches.</small></label>
       <label class="perm" ${isAdmin() ? "" : "hidden"} style="border:0;padding:0"><span class="switch"><input id="headless" type="checkbox" ${s.headless ? "checked" : ""}><span></span></span><span class="txt"><b>Apply in the background</b><small>Hide the browser window while applying</small></span></label>
     </div></div>
-    <div class="card"><div class="card-head"><div class="cic">${ICON.route}</div><div><h2>Autopilot</h2><p>While AutoApply is running, every few hours it finds new jobs and applies to matches at or above the score below, up to the daily cap. Questions it can't answer aren't asked. Those jobs wait under For you. ${ap.lastRunAt ? `Last run: ${esc(new Date(ap.lastRunAt).toLocaleString())}.` : ""}</p></div></div>
+    <div class="card"><div class="card-head"><div class="cic">${ICON.route}</div><div><h2>Cloud Autopilot</h2><p>Use Apply or Apply to all to run applications in this browser. Cloud schedules must be off to prevent duplicate applications.</p></div></div>
       <div class="form">
-      <label class="perm" style="border:0;padding:0"><span class="switch"><input id="apOn" type="checkbox" ${s.autopilot?.enabled ? "checked" : ""}><span></span></span><span class="txt"><b>Turn on autopilot</b></span></label>
-      <label class="f"><span>Run every (hours)</span><input id="apEvery" type="number" min="1" max="72" value="${s.autopilot?.everyHours ?? 6}"></label>
-      <label class="f"><span>Only apply at this match score or higher</span><input id="apMin" type="number" min="0" max="100" value="${s.autopilot?.minScore ?? Math.max(s.minScore, 80)}"></label>
+      <label class="perm" style="border:0;padding:0"><span class="switch"><input id="apOn" type="checkbox" ${s.autopilot?.enabled ? "checked" : "disabled"}><span></span></span><span class="txt"><b>${s.autopilot?.enabled ? "Switch off, then save" : "Off"}</b></span></label>
+      <label class="f" hidden><span>Run every (hours)</span><input id="apEvery" type="number" min="1" max="72" value="${s.autopilot?.everyHours ?? 6}"></label>
+      <label class="f" hidden><span>Only apply at this match score or higher</span><input id="apMin" type="number" min="0" max="100" value="${s.autopilot?.minScore ?? Math.max(s.minScore, 80)}"></label>
       </div></div>
     <div class="card" ${isAdmin() ? "" : "hidden"}><h2>Companies to watch</h2><p class="muted" style="margin:0 0 12px">Their job boards are checked when you press Find new jobs. Comma separated.</p><div class="form">
       <label class="f wide"><span>Workday</span><input id="c_workday" value="${list(s.companies.workday)}"><small>company.wd3.myworkdayjobs.com/SiteName</small></label>
@@ -2327,7 +2338,7 @@ VIEWS.questions = async (v) => {
   v.querySelectorAll("[data-seen]").forEach((b) => b.onclick = async () => { try { await api(`${U()}/jobs/${encodeURIComponent(b.dataset.seen)}/seen`, { method: "POST", body: {} }); await loadUsers(); render(); } catch (e) { fail(e); } });
   const send = async (i, answer, retry = true) => {
     try {
-      const r = await api(`${U()}/inbox`, { method: "POST", body: { key: un[i].key, answer, retry } });
+      const r = await saveAndRetryHere({ key: un[i].key, answer }, retry);
       const n = r.requeued.length;
       toast(n ? (r.task ? `Saved. Retrying ${n} job${n > 1 ? "s" : ""} now` : `Saved. ${n} job${n > 1 ? "s" : ""} ready to retry`) : "Saved");
       if (r.task) pollTasks(true);
@@ -2348,9 +2359,9 @@ VIEWS.questions = async (v) => {
     }
     b.disabled = true;
     try {
-      const r = await api(`${U()}/inbox`, { method: "POST", body: { answers: qs.map(({ q, i }) => ({ key: q.key, answer: valueOf(i) })), retry: g.jobIds.length > 0 } });
+      const r = await saveAndRetryHere({ answers: qs.map(({ q, i }) => ({ key: q.key, answer: valueOf(i) })) }, g.jobIds.length > 0);
       const n = r.requeued.length;
-      toast(n ? (r.task ? `Saved. Applying to ${n} job${n > 1 ? "s" : ""} now` : `Saved. ${n} job${n > 1 ? "s" : ""} will be applied to next`) : "Answers saved");
+      toast(n ? (r.task ? `Saved. Applying to ${n} job${n > 1 ? "s" : ""} now` : `Saved. ${n} job${n > 1 ? "s" : ""} ready on this device`) : "Answers saved");
       if (r.task) pollTasks(true);
       await loadUsers(); render();
     } catch (e) { b.disabled = false; fail(e); }
@@ -2634,7 +2645,7 @@ async function showLogin(mode) {
       <button class="btn primary go" type="submit">${AUTH.mode === "setup" ? "Create owner account" : "Create account"}</button>
       ${AUTH.mode === "signup" && st.signups === "approval" && !AUTH.invited ? `<div class="fine">New accounts are approved by the person who runs AutoApply before they can apply.</div>` : ""}`;
   const foot = st.offline || AUTH.mode === "setup" || AUTH.mode === "reset" ? "" : AUTH.mode === "login" ? `Don't have an account? <a class="l" data-lg="signup">Sign up</a>` : AUTH.mode === "forgot" ? `Remembered it? <a class="l" data-lg="login">Log in</a>` : `Already have an account? <a class="l" data-lg="login">Log in</a>`;
-  el.innerHTML = `${PITCH}<div class="side"><form novalidate>${clientNotice()}<div class="brand mbrand"><div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#24459c"/><path d="M9.5 6.5h9.25L23.5 11.25V25.5h-14z" fill="#fff"/><path d="M18.75 6.5v4.75h4.75z" fill="#b9c6ea"/><path d="m12.6 18.2 2.7 2.7 5.2-5.4" fill="none" stroke="#24459c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>AutoApply</div><h1>${T[0]}</h1><p class="lead">${esc(T[1])}</p>${body}
+  el.innerHTML = `${PITCH}<div class="side"><form novalidate><div class="brand mbrand"><div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#24459c"/><path d="M9.5 6.5h9.25L23.5 11.25V25.5h-14z" fill="#fff"/><path d="M18.75 6.5v4.75h4.75z" fill="#b9c6ea"/><path d="m12.6 18.2 2.7 2.7 5.2-5.4" fill="none" stroke="#24459c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>AutoApply</div><h1>${T[0]}</h1><p class="lead">${esc(T[1])}</p>${body}
     ${err("form")}<div class="alt">${foot}</div><div class="fine">Your data is private to your account.</div></form></div>`;
 
   // ---- helpers: errors appear under the field they are about, and stay until the person fixes them ----
@@ -2738,6 +2749,7 @@ async function boot() {
   if (st.account.status === "pending") return showPending();
   S.me = st.account; S.offlineAvail = !!st.supabase;
   await loadUsers(); await render(); pollTasks();
+  DeviceApply.detect();
   ensureOfflineSignIn();
 }
 boot().catch((e) => { if (!$("#login")) $("#main").innerHTML = `<div class="card">Could not load: ${esc(e.message)}</div>`; });

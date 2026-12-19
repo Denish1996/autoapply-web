@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "AutoApply · Apply on this device",
+  "description": "Fill selected job applications in a dedicated browser tab, controlled by the AutoApply dashboard.",
+  "version": "1.0.0",
+  "minimum_chrome_version": "114",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnVVM9m5I+xT0F5my+YoPIQl6Di1FTfBs0KguGOPL14SoTDoBOh8PyEfufIdkmiGrtf3kEbWUbhqUJdOoojwkxoN6nmpmliISbrgkPNsGecilr9ecq6bkwSTuyth/q1I4ZdO8EzVzHcYRhN4tZXddSvUXxo38Ws62ahKZr5a8F62UbbH5Mh52d2MJiNQTxtKbOuR5W7KyO6ipkG4X03F6yQpOobVNS9ZwJ2Sc0Sz/YsNRydxuj6l1r4HvOxPaXqcwItfLFI+DUs1xU0+6j4lUlZe2seAnG8rbISLfc/THBJRGlBQMLW2JzaN3WGvLIZjzHEOucnUvMyMjld1hBeLg3QIDAQAB",
+  "permissions": [
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://job-boards.greenhouse.io/*",
+    "https://boards.greenhouse.io/*",
+    "https://job-boards.eu.greenhouse.io/*",
+    "https://jobs.lever.co/*",
+    "https://jobs.eu.lever.co/*",
+    "https://jobs.ashbyhq.com/*",
+    "https://apply.workable.com/*",
+    "https://jobs.smartrecruiters.com/*",
+    "https://*.myworkdayjobs.com/*",
+    "https://*.myworkdaysite.com/*",
+    "https://*.icims.com/*"
+  ],
+  "externally_connectable": {
+    "matches": [
+      "https://denish1996.github.io/autoapply-web/*"
+    ]
+  },
+  "background": {
+    "service_worker": "worker.js"
+  }
+}
