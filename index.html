@@ -248,7 +248,7 @@ a.l { color: var(--accent); cursor: pointer; text-decoration: none; }
 @media (max-width: 800px) { .app { grid-template-columns: 1fr; } aside { position: static; height: auto; } main { padding: 18px 16px 140px; } .job { grid-template-columns: 52px 1fr; } .job .acts { grid-column: 1 / -1; flex-wrap: wrap; } .hide-sm { display: none; } }
 #offbar { display: flex; gap: 12px; align-items: center; padding: 10px 20px; background: var(--warn-soft); color: var(--warn); font-size: 14px; border-bottom: 1px solid var(--line, rgba(0,0,0,.08)); }
 #offbar > div { flex: 1; }
-#busy { position: fixed; top: 76px; left: 50%; transform: translateX(-50%); z-index: 50; display: flex; gap: 10px; align-items: center; padding: 9px 16px; border-radius: 999px; background: var(--card, #fff); box-shadow: 0 6px 24px rgba(0,0,0,.14); font-size: 14px; max-width: calc(100% - 32px); }
+#busy { pointer-events: none; position: fixed; top: 76px; left: 50%; transform: translateX(-50%); z-index: 50; display: flex; gap: 10px; align-items: center; padding: 9px 16px; border-radius: 999px; background: var(--card, #fff); box-shadow: 0 6px 24px rgba(0,0,0,.14); font-size: 14px; max-width: calc(100% - 32px); }
 #busy.center { top: 45%; flex-direction: column; text-align: center; padding: 22px 28px; border-radius: 16px; }
 #busy.center .spin { width: 40px; height: 40px; }
 .tbtn { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--line, #d0d5dd); background: transparent; color: inherit; border-radius: 8px; padding: 6px 10px; font-size: 13px; cursor: pointer; white-space: nowrap; }
@@ -508,8 +508,33 @@ const store = { get: (k) => { try { return localStorage.getItem(k); } catch { re
 // server is (its Cloudflare address) and the session token travels in an Authorization header.
 const HOSTED = /\.github\.io$/.test(location.hostname) || !!document.querySelector('meta[name="autoapply-hosted"]'); // the offline test page sets this
 let API = "";
+let localWorker = !HOSTED && ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
+const localURL = "http://127.0.0.1:3210/";
+const clientNotice = () => localWorker ? "" : `<div class="card"><div class="row">
+  <div style="flex:1"><b>Run applications on your computer</b><p class="muted">Start the client, then search and apply in your local dashboard. Profiles and history are separate. Switch off cloud Autopilot here before switching computers.</p></div>
+  <a class="btn primary" href="${localURL}" target="_blank" rel="noopener noreferrer">Open local dashboard</a></div></div>`;
+let cloudOptIn = false;
 const authHeader = () => { const t = HOSTED && store.get("aa.token"); return t ? { authorization: `Bearer ${t}` } : {}; };
 async function api(path, opts = {}) {
+  const startsWork = opts.method === "POST" && (/\/tasks$/.test(path) ||
+    (path.endsWith("/inbox") && opts.body?.retry) || path.startsWith("/health/canary/"));
+  const enablesSchedule = opts.method === "PUT" && path.endsWith("/search") && opts.body?.autopilot?.enabled;
+  if (OFF && (startsWork || enablesSchedule)) {
+    throw new Error(`Open the client at ${localURL} to run jobs. Nothing was queued.`);
+  }
+  if (!localWorker && enablesSchedule && !S.user?.search?.autopilot?.enabled) {
+    throw new Error(`Turn on Autopilot in the local dashboard at ${localURL} instead.`);
+  }
+  if (startsWork && !localWorker && !cloudOptIn) {
+    const useCloud = await modal({
+      title: "Run on your computer",
+      body: `Start the AutoApply client and <a class="l" href="${localURL}" target="_blank" rel="noopener noreferrer">open your local dashboard</a>. Start the task there using your local profile.<br><br>Only choose cloud if you want this tab to send tasks to the hosted server until you reload.`,
+      ok: "Use cloud in this tab",
+      cancel: "Cancel"
+    });
+    if (!useCloud) throw new Error("No task was started.");
+    cloudOptIn = true;
+  }
   if (OFF) return offApi(path, opts);
   let res;
   try { res = await fetch(`${API}/api${path}`, { ...opts, headers: { "content-type": "application/json", "x-autoapply": "1", ...authHeader(), ...(opts.headers ?? {}) }, body: opts.body && typeof opts.body !== "string" ? JSON.stringify(opts.body) : opts.body }); }
@@ -529,7 +554,7 @@ async function api(path, opts = {}) {
 // carries them out, as the person who asked, when it's back on. Passwords and owner settings never go this way.
 let OFF = null;
 const SB = { cfg: null };
-const OFF_QUEUE = [["PUT", /^\/(search|profile|answers|learned)$/], ["POST", /^\/jobs\/[^/]+\/(save|status|stage)$/], ["POST", /^\/inbox$/], ["POST", /^\/tasks$/], ["POST", /^\/resumes\/[^/]+\/default$/]];
+const OFF_QUEUE = [["PUT", /^\/(search|profile|answers|learned)$/], ["POST", /^\/jobs\/[^/]+\/(save|status|stage)$/], ["POST", /^\/inbox$/], ["POST", /^\/resumes\/[^/]+\/default$/]];
 const offErr = () => Object.assign(new Error("This needs the AutoApply computer to be on. Try again when it's back."), { offline: true });
 const sbSession = () => { try { return JSON.parse(store.get("aa.sb") || "null"); } catch { return null; } };
 async function sbAuth(grant, body) {
@@ -653,13 +678,8 @@ async function offApi(path, opts) {
   else if (jm?.[2] === "save") { const j = offPatchJob(D, id, { saved: !!body.saved }); const sv = (D["feed:saved"] ??= { rows: [] }); sv.rows = sv.rows.filter((x) => x.id !== id); if (body.saved && j) sv.rows.push(j); out = j ?? out; }
   else if (jm) out = offPatchJob(D, id, jm[2] === "stage" ? { stage: body.stage } : { status: body.status }) ?? out;
   else if (rel === "/inbox") { const done = new Set([body.key, ...(body.answers ?? []).map((x) => x.key)]); D.inbox = (D.inbox ?? []).filter((it) => !done.has(it.key)); }
-  else if (rel === "/tasks") {
-    const side = ((D["feed:all"] ??= { rows: [], side: {} }).side ??= {});
-    for (const jid of body.jobIds ?? []) { const j = offPatchJob(D, jid, { status: "queued" }); if (j) (side.inProgress ??= []).unshift({ id: j.id, company: j.company, title: j.title, status: "waiting for computer" }); }
-    out = { id: "queued", status: "queued" };
-  }
   offBanner();
-  setTimeout(() => toast(rel === "/tasks" ? "Saved. AutoApply will apply shortly." : "Saved."), 400);
+  setTimeout(() => toast("Saved."), 400);
   return out;
 }
 
@@ -909,7 +929,7 @@ async function render() {
   renderNav();
   const m = $("#main");
   if (!S.user && !["settings", "team", "online"].includes(S.tab)) { m.innerHTML = `<div class="card empty"><div class="big">${ICON.profile}</div><h1>Set up AutoApply</h1><p>Add the first person to apply for.</p><button class="btn primary" onclick="newUser()">＋ Add a person</button></div>`; return; }
-  m.innerHTML = offlineSetupBanner() + (S.user ? setupBanner() : "") + `<div id="view"></div>`;
+  m.innerHTML = clientNotice() + offlineSetupBanner() + (S.user ? setupBanner() : "") + `<div id="view"></div>`;
   await VIEWS[S.tab]($("#view")).catch(fail);
 }
 
@@ -1030,7 +1050,9 @@ async function startTask(body) {
   try { await api(`${U()}/tasks`, { method: "POST", body }); pollTasks(true); }
   catch (err) { fail(err); }
 }
+const stopRequests = new Set();
 let pollTimer = null;
+let pollGeneration = 0;
 // While a search runs: a loading circle (in the middle of an empty list, or a small bar above the jobs already shown)
 // and the list refreshed every few seconds, so new jobs appear as they're found. While an application takes more than
 // a few seconds: the same circle with "Applying…".
@@ -1050,20 +1072,37 @@ function busyUi(tasks) {
 async function pollTasks(force) {
   clearTimeout(pollTimer);
   if (!S.userId) return;
-  const tasks = await api(`/tasks?user=${encodeURIComponent(S.userId)}`).catch(() => []);
+  const generation = ++pollGeneration;
+  const tasks = await api(`/tasks?user=${encodeURIComponent(S.userId)}`).catch(() => null);
+  if (generation !== pollGeneration) return;
+  if (!tasks) {
+    pollTimer = setTimeout(pollTasks, 2000);
+    return;
+  }
+  for (const task of tasks) {
+    if (task.status !== "running") stopRequests.delete(task.id);
+    if (stopRequests.has(task.id)) task.stopping = true;
+  }
   busyUi(tasks);
-  const running = tasks.find((t) => t.status === "running");
+  // Never let a feed refresh steal the Stop button from an application.
+  const running = tasks.find((t) => t.status === "running" && t.type !== "discover")
+    ?? tasks.find((t) => t.status === "running");
   const latest = running ?? tasks[0];
-  const wasRunning = S.tasks.some((t) => t.status === "running");
+  const finished = S.tasks.filter((t) => t.status === "running" &&
+    tasks.some((next) => next.id === t.id && next.status !== "running"));
   S.tasks = tasks;
   renderTask(latest, !!running || force);
-  if (wasRunning && !running) {
+  if (finished.length) {
+    if (running && finished.some((t) => t.type !== "discover" && tasks.find((next) => next.id === t.id)?.status === "stopped")) {
+      toast("Application run stopped.");
+    }
     const openId = $("#peopleBox") ? S.drawerJob?.id : null;
     await loadUsers(); render();
     // people search finished while its job was open: show the results in place
     const done = tasks.find((t) => t.type === "contacts" && t.status !== "running");
     if (openId && (done?.result?.contactsFor ?? []).includes(openId)) openJob(openId);
   }
+  if (generation !== pollGeneration) return;
   pollTimer = setTimeout(pollTasks, running ? 1200 : 15000); // background searches start on their own: keep an eye out
 }
 let taskHidden = false;
@@ -1095,7 +1134,7 @@ function renderTask(t, show) {
   const el = $("#taskpanel");
   if (!t || (taskHidden && !show)) { el.innerHTML = ""; el.dataset.sig = ""; if (!t?.prompt) document.title = "AutoApply"; return; }
   if (show) taskHidden = false;
-  const p = t.prompt;
+  const p = t.stopping ? null : t.prompt;
   let promptHtml = "";
   if (p) {
     const info = p.info ?? {};
@@ -1155,7 +1194,9 @@ function renderTask(t, show) {
   }
   const running = t.status === "running";
   const html = `<div class="card"><div class="row"><b><span class="tstat ${running ? "" : t.status === "failed" ? "bad" : "ok"}">${running ? ICON.clock : t.status === "failed" ? ICON.alert : ICON.check}</span>${esc(t.label)}</b><span class="spacer"></span>
-    ${running ? `<button class="btn sm danger" id="stopTask">Stop</button>` : `<button class="btn sm ghost" id="hideTask" aria-label="Hide">${ICON.x}</button>`}</div>
+    ${running ? `<button class="btn sm danger" id="stopTask" ${t.stopping ? "disabled" : ""}>${t.stopping ? "Stopping…" : "Stop"}</button>` : `<button class="btn sm ghost" id="hideTask" aria-label="Hide">${ICON.x}</button>`}</div>
+    ${t.status === "stopped" ? `<div><b>Stopped.</b> ${t.pausedAutopilot ? "Autopilot is off. Turn it on again when ready." : ""}</div>` : ""}
+    ${t.stopping ? `<div role="status">Stop requested. Waiting for the worker to finish. A submission already sent cannot be recalled.</div>` : ""}
     ${running && !p ? `<div class="progress"><i></i></div><div class="muted" style="font-size:13px">${esc(lastLine(t))}</div>` : ""}
     ${["discover", "addjob", "autopilot"].includes(t.type) && t.result?.message ? `<div style="margin-top:6px"><b>${esc(t.result.message)}</b>${t.result.newMatches ? `<div class="row" style="margin-top:6px"><button class="btn sm primary" data-jobstab-open="open">See new matches</button></div>` : ""}${searchHint(t.result)}${t.result.rejected && t.result.newMatches ? `<div class="muted" style="font-size:12.5px;margin-top:4px">Jobs that don't fit your preferences aren't listed. Type in the search box to look through them too.</div>` : ""}</div>` : ""}
     ${t.result?.counts ? `<div class="muted" style="margin-top:6px">${esc(Object.entries(t.result.counts).map(([k, n]) => `${n} ${STATUS[k] ?? k}`).join(" · ") || t.result.message || "Nothing to do")}</div>` : ""}
@@ -1226,11 +1267,29 @@ function renderTask(t, show) {
       toast("Password saved. Continuing"); pollTasks(true);
     } catch (e) { fail(e); }
   });
+  const stop = async () => {
+    if (stopRequests.has(t.id)) return;
+    stopRequests.add(t.id);
+    const buttons = el.querySelectorAll("#stopTask, [data-resp]");
+    buttons.forEach((button) => { button.disabled = true; });
+    const button = $("#stopTask");
+    button.textContent = "Stopping…";
+    try {
+      await api(`/tasks/${t.id}/stop`, { method: "POST", body: {} });
+    } catch (err) {
+      stopRequests.delete(t.id);
+      buttons.forEach((button) => { button.disabled = false; });
+      button.textContent = "Stop";
+      fail(err);
+    }
+    pollTasks(true);
+  };
   el.querySelectorAll("[data-resp]").forEach((b) => b.onclick = async () => {
+    if (b.dataset.resp === "q") return stop();
     await api(`/tasks/${t.id}/respond`, { method: "POST", body: { promptId: p.id, value: b.dataset.resp } }).catch(fail);
     pollTasks(true);
   });
-  $("#stopTask")?.addEventListener("click", async () => { if (await modal({ title: "Stop?", body: "AutoApply stops after the current step.", ok: "Stop" })) { await api(`/tasks/${t.id}/stop`, { method: "POST", body: {} }); pollTasks(true); } });
+  $("#stopTask")?.addEventListener("click", stop);
   $("#hideTask")?.addEventListener("click", () => { taskHidden = true; el.innerHTML = ""; });
 }
 
@@ -2575,7 +2634,7 @@ async function showLogin(mode) {
       <button class="btn primary go" type="submit">${AUTH.mode === "setup" ? "Create owner account" : "Create account"}</button>
       ${AUTH.mode === "signup" && st.signups === "approval" && !AUTH.invited ? `<div class="fine">New accounts are approved by the person who runs AutoApply before they can apply.</div>` : ""}`;
   const foot = st.offline || AUTH.mode === "setup" || AUTH.mode === "reset" ? "" : AUTH.mode === "login" ? `Don't have an account? <a class="l" data-lg="signup">Sign up</a>` : AUTH.mode === "forgot" ? `Remembered it? <a class="l" data-lg="login">Log in</a>` : `Already have an account? <a class="l" data-lg="login">Log in</a>`;
-  el.innerHTML = `${PITCH}<div class="side"><form novalidate><div class="brand mbrand"><div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#24459c"/><path d="M9.5 6.5h9.25L23.5 11.25V25.5h-14z" fill="#fff"/><path d="M18.75 6.5v4.75h4.75z" fill="#b9c6ea"/><path d="m12.6 18.2 2.7 2.7 5.2-5.4" fill="none" stroke="#24459c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>AutoApply</div><h1>${T[0]}</h1><p class="lead">${esc(T[1])}</p>${body}
+  el.innerHTML = `${PITCH}<div class="side"><form novalidate>${clientNotice()}<div class="brand mbrand"><div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#24459c"/><path d="M9.5 6.5h9.25L23.5 11.25V25.5h-14z" fill="#fff"/><path d="M18.75 6.5v4.75h4.75z" fill="#b9c6ea"/><path d="m12.6 18.2 2.7 2.7 5.2-5.4" fill="none" stroke="#24459c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>AutoApply</div><h1>${T[0]}</h1><p class="lead">${esc(T[1])}</p>${body}
     ${err("form")}<div class="alt">${foot}</div><div class="fine">Your data is private to your account.</div></form></div>`;
 
   // ---- helpers: errors appear under the field they are about, and stay until the person fixes them ----
