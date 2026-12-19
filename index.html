@@ -648,6 +648,29 @@ input:focus, select:focus, textarea:focus { outline: 2px solid color-mix(in srgb
   #countryList [role=option] { min-height:42px; }
   #countryMenu #countrySearch { font-size:16px; }
 }
+
+/* Search results: preserve one list and label the source of each match. */
+#jobSearchTips { color:var(--muted); font-size:12.5px; line-height:1.45; margin:0; }
+#indexInfo:not(:empty) { display:flex; gap:4px 8px; flex-wrap:wrap; align-items:center; margin:0 0 6px; color:var(--muted); font-size:12.5px; }
+#indexInfo .search-action, #indexFooter .search-action { color:var(--accent); font-weight:550; padding:4px 0; }
+#indexFooter { display:flex; gap:14px; justify-content:center; align-items:center; flex-wrap:wrap; padding:15px 0 4px; font-size:13px; }
+#indexFooter:empty { display:none; }
+.feedmain .index-row { grid-template-columns:40px minmax(0,1fr) auto; }
+.index-row .jt { color:var(--ink); text-decoration:none; }
+.index-row .jt:hover { color:var(--accent); text-decoration:underline; }
+.feedmain .jmain { overflow-wrap:anywhere; }
+.listing-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.feedmain .jrow a.tbtn { text-decoration:none; }
+.feedmain .jrow .listing-actions a.tbtn .ico { width:14px; height:14px; }
+@container jobs (max-width:680px) {
+  .feedmain .index-row { grid-template-columns:36px minmax(0,1fr); gap:8px; }
+  .index-row .listing-actions { grid-column:1/-1; justify-content:flex-end; gap:7px; }
+  .feedmain .index-row .listing-actions .tbtn { min-height:32px; padding:6px 9px; }
+}
+
+#indexInfo .search-action { white-space:normal; }
+.feedmain #linkrow .total-jobs { white-space:nowrap; }
+#saveKeyword:not([hidden]) { color:var(--accent); }
 </style>
 </head>
 <body>
@@ -684,6 +707,8 @@ input:focus, select:focus, textarea:focus { outline: 2px solid color-mix(in srgb
 </style>
 <script src="./country-index-v1.js"></script>
 <script src="./job-countries-v1.js"></script>
+<script src="./job-search-v1.js"></script>
+<script src="./search-catalog-v1.js"></script>
 <script src="./fresh-jobs-v1.js?countries=1"></script>
 <script src="./device-v1.js?feed=1"></script>
 <div class="toasts" id="toasts"></div>
@@ -1108,6 +1133,7 @@ function setupBanner() {
 }
 
 async function render() {
+  if (S.tab !== 'jobs' || (S.feed && S.feed.uid !== S.userId)) CareerIndex.cancel(true);
   renderNav();
   const m = $("#main");
   if (!S.user && !["settings", "team", "online"].includes(S.tab)) { m.innerHTML = `<div class="card empty"><div class="big">${ICON.profile}</div><h1>Set up AutoApply</h1><p>Add the first person to apply for.</p><button class="btn primary" onclick="newUser()">＋ Add a person</button></div>`; return; }
@@ -1389,6 +1415,7 @@ function renderTask(t, show) {
     ${["run", "apply", "autopilot"].includes(t.type) && !p ? mailNudge() : ""}
     <details class="log" ${isAdmin() ? "" : "hidden"}><summary>Activity log</summary><div class="log" id="tasklog">${esc(t.log.slice(-80).join("\n"))}</div></details>
     <div class="row">${t.result?.pdf ? `<a class="btn sm" target="_blank" href="/api${U()}/receipts/${encodeURIComponent(t.result.jobId)}/${encodeURIComponent(t.result.pdf)}">Open tailored resume ${ICON.ext}</a>` : ""}
+    ${t.type === 'addjob' && t.result?.jobId ? `<button type="button" class="btn sm" data-imported-job="${esc(t.result.jobId)}">Review added job</button>` : ''}
     ${t.result?.receiptDir ? `<button class="btn sm" onclick="openJob('${esc(t.result.id)}')">View application details</button>` : ""}</div></div>`;
   // The panel refreshes every second while a run is going. Never redraw what hasn't changed, and when it has,
   // keep whatever the user is typing (password boxes, etc.), where the cursor is, and whether the log is open.
@@ -1526,7 +1553,7 @@ async function saveAndRetryHere(body, retry) {
 // A bar at the top of the Queue: how many are ready, how many wait on an answer, and the one button.
 function queueBar(rows) {
   if (!rows.length) return "";
-  const ready = rows.filter((j) => !j.freshness?.closed && !["submitted", "needs_input"].includes(j.status)).length;
+  const ready = rows.filter(JobSearch.queueReady).length;
   const waiting = rows.filter((j) => j.status === "needs_input").length;
   const wait = waiting ? `${waiting} waiting for your answer in <a class="l" data-tab="questions">For you</a>` : "";
   return `<div class="qbar"><div style="min-width:0"><b>${ready ? `${ready} job${ready === 1 ? "" : "s"} ready to apply` : "Nothing ready to apply yet"}</b>
@@ -1535,7 +1562,7 @@ function queueBar(rows) {
 }
 document.addEventListener("click", (e) => {
   if (e.target.id !== "applyQueue") return;
-  const ids = (S.queueRows ?? []).filter((j) => !j.freshness?.closed && !["submitted", "needs_input"].includes(j.status)).map((j) => j.id);
+  const ids = (S.queueRows ?? []).filter(JobSearch.queueReady).map((j) => j.id);
   applyMany(ids, { queue: true });
 });
 
@@ -1549,6 +1576,8 @@ document.addEventListener("change", (e) => {
 });
 window.applyForMe = applyForMe; window.findPeople = findPeople;
 document.addEventListener("click", (e) => {
+  const added = e.target.closest('[data-imported-job]');
+  if (added) return openJob(added.dataset.importedJob);
   const b = e.target.closest("[data-act]"); if (!b) return;
   const id = b.dataset.id;
   const resumeId = document.querySelector(`[data-resume-for="${CSS.escape(id)}"]`)?.value;
@@ -1891,7 +1920,7 @@ const searchGlyph = {
   sliders: ico('<path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/>'),
   refresh: ico('<path d="M20 10a8 8 0 0 0-14-4L3 9m0-6v6h6M4 14a8 8 0 0 0 14 4l3-3m0 6v-6h-6"/>')
 };
-const extraFilterIds = ['companies', 'min', 'maxexp', 'degree', 'pay', 'exclude', 'titleOnly', 'visa', 'noclear', 'all'];
+const extraFilterIds = ['companies', 'min', 'maxexp', 'degree', 'pay', 'exclude', 'titleOnly', 'descriptions', 'visa', 'noclear', 'autoOnly'];
 const searchWords = value => [...new Set(String(value || '').split(',').map(term => term.trim()).filter(Boolean))];
 function filterControl(id) {
   const [, kind] = FILTERS.find(([key]) => key === id);
@@ -1910,13 +1939,83 @@ function inSearchPlace(job, where) {
     return place.includes(' ' + word + ' ') || place.includes(' ' + name + ' ');
   });
 }
-function filterSearchResult(data, f) {
-  const rows = data.rows.filter(job => JobCountries.matches(job, f.country) && inSearchPlace(job, f.where));
-  return { ...data, rows, total: rows.length,
-    verified: rows.filter(job => job.freshness.live).length,
-    side: { ...data.side, upNext: rows.filter(job => job.status === 'matched' && !job.freshness.changed && job.score >= S.user.search.minScore)
-      .sort((a, b) => b.score - a.score).slice(0, 5) } };
+const selectedOrder = f => f.query ? f.searchSort ?? 'relevance' : f.sort;
+function evidenceLabel(job) {
+  const hit = job.evidence;
+  if (hit) return `${esc(hit.reason)}: ${esc(hit.term)}`;
+  if (job.freshness.changed || !job.matched?.length) return '';
+  return `${FreshJobs.matchesTitle(job, job.matched) ? 'Title' : 'Keyword'}: ${job.matched.slice(0,4).map(esc).join(', ')}`;
 }
+function displayDay(value) {
+  const date = new Date(value);
+  return date.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+}
+function indexRow(job, i) {
+  const providers = {jobbankca:'Job Bank',workday:'Workday',phenom:'Employer site',greenhouse:'Greenhouse',ashby:'Ashby',lever:'Lever'};
+  const label = providers[job.catalog] || 'Job site';
+  const style = job.workplace && !job.location.toLowerCase().includes(job.workplace) ? ` · ${esc(job.workplace)}` : '';
+  const source = `Daily index from Stapply, updated ${displayDay(job.indexedAt)}. Check the original posting before applying.`;
+  const stamp = job.freshness.live ? '<span class="good">Verified open</span>' : `Indexed ${esc(displayDay(job.indexedAt))}`;
+  const link = `href="${esc(job.url)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"`;
+  return `<div class="jrow index-row" data-index-row="${i}">${logoFor(job.company)}
+    <div class="jmain"><a class="jt" ${link}>${esc(job.title)}</a>
+      <div class="jm">${esc(job.company)} · ${esc(job.location.slice(0,95))}${style} · Posted ${esc(displayDay(job.postedAt))}</div>
+      <div class="jk"><span title="${esc(source)}">${esc(label)} · ${stamp}</span> · ${evidenceLabel(job)}</div>
+    </div>
+    <div class="listing-actions">
+      <button type="button" class="tbtn" data-index-add="${i}" title="Import by link for review. No application will be sent.">＋ Add job</button>
+      <button type="button" class="tbtn" data-index-hide="${i}" aria-label="Hide ${esc(job.title)}">Hide</button>
+      <a class="tbtn send" ${link}>View posting ${ICON.ext}</a>
+    </div>
+  </div>`;
+}
+function manualLink(raw) {
+  try {
+    const url = new URL(raw);
+    if (url.protocol === 'https:' && !url.username && !url.password) {
+      return `<a href="${esc(url.href)}" target="_blank" rel="noopener noreferrer" class="tbtn send">View posting ${ICON.ext}</a>`;
+    }
+  } catch { /* The tracker drawer is still available. */ }
+  return '';
+}
+function searchSummary(raw, f, wider, plan, accountRows) {
+  const searched = !!f.query;
+  const account = [];
+  const ignored = new Set(wider.skip);
+  if (wider.rows.length) {
+    for (const job of accountRows) {
+      ignored.add(JobSearch.identity(job));
+      if (job.company && job.title) ignored.add(JobSearch.jobShape(job));
+    }
+  }
+  for (const job of raw.rows) {
+    if (!JobCountries.matches(job,f.country) || !inSearchPlace(job,f.where)) continue;
+    if (searched) {
+      if (S.user.search.skipCompanies?.some(name => JobSearch.clean(name) === JobSearch.clean(job.company))) continue;
+      const evidence = JobSearch.evidence(job,plan,f);
+      if (!evidence) continue;
+      if (f.autoOnly && !job.autoApply) continue;
+      if (job.freshness.changed && !JobSearch.allowed(job,{exclude:f.exclude,skip:S.user.search.skipCompanies})) continue;
+      job.evidence = evidence;
+    }
+    account.push(job);
+  }
+  const publicRows = wider.rows.length ? CareerIndex.listed(wider,plan) : [];
+  const rows = searched ? JobSearch.combine(account,publicRows,selectedOrder(f),ignored) : account;
+  const eligible = rows.filter(job => JobSearch.canBatch(job,S.user.search.minScore));
+  const upNext = eligible.sort((a,b)=>b.score-a.score).slice(0,5);
+  const companies = new Map((raw.companies || []).map(item => [item.name.toLowerCase(),item]));
+  const indexed = rows.filter(job=>job.catalog);
+  for (const job of indexed) {
+    const key = job.company.toLowerCase();
+    if (!companies.has(key)) companies.set(key,{name:job.company,n:null});
+  }
+  return {...raw,rows,total:rows.length,companies:[...companies.values()],
+    verified:rows.filter(job=>job.freshness.live).length,
+    indexed:indexed.length, indexStatus: CareerIndex.status(wider,indexed.length),
+    indexBusy:wider.busy || wider.checking, side:{...raw.side,upNext}};
+}
+
 function addJobDialog(initial = '') {
   const owner = S.userId;
   const modalRoot = $('#modal');
@@ -1947,17 +2046,18 @@ function addJobDialog(initial = '') {
   field.focus();
 }
 
-const FEED_DEFAULT = { query: "", country: "", countryMode: "", where: "", view: "all", days: 0, verified: false, titleOnly: false, loc: [], workplace: "", companies: [], exclude: [], min: 0, sort: "newest", maxexp: 0, visa: false, noclear: false, emp: [], pay: 0, degree: "", all: false };
+const FEED_DEFAULT = { query: "", country: "", countryMode: "", where: "", view: "all", days: 0, verified: false, titleOnly: false, loc: [], workplace: "", companies: [], exclude: [], min: 0, sort: "newest", maxexp: 0, visa: false, noclear: false, emp: [], pay: 0, degree: "", autoOnly: false, descriptions: false };
 function loadFeed() { try { return { ...FEED_DEFAULT, ...JSON.parse(store.get(`aa.feed.${S.userId}`) || "{}") }; } catch { return { ...FEED_DEFAULT }; } }
 function saveFeed() { store.set(`aa.feed.${S.userId}`, JSON.stringify(S.feed)); }
 const agoText = (t) => { const ms = Date.now() - Date.parse(t); if (!t || Number.isNaN(ms)) return ""; const m = Math.floor(ms / 60e3), h = Math.floor(m / 60), d = Math.floor(h / 24); return m < 2 ? "1 minute ago" : m < 60 ? `${m} minutes ago` : h < 24 ? `${h} hour${h > 1 ? "s" : ""} ago` : d === 1 ? "1 day ago" : d < 30 ? `${d} days ago` : `${Math.floor(d / 30)} months ago`; };
 const logoFor = (name = "?") => { let h = 0; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360; const ini = name.replace(/[^A-Za-z0-9 ]/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?"; return `<div class="clogo" style="background:hsl(${h} 55% 45%)" title="${esc(name)}">${esc(ini)}</div>`; };
-function feedQuery() {
+function feedQuery(plan = JobSearch.compile(S.feed.query)) {
   const f = S.feed, p = new URLSearchParams({ view: f.view, limit: 2000 });
-  if (f.query) p.set('q', f.query);
-  for (const k of ["sort", "min", "workplace", "maxexp", "pay", "degree"]) if (f[k]) p.set(k, f[k]);
+  if (f.query) p.set('q', [...plan.lookup, ...plan.anchors].join(',') || f.query);
+  if (selectedOrder(f) === 'newest' || selectedOrder(f) === 'relevance') p.set('sort','newest');
+  for (const k of ["min", "workplace", "maxexp", "pay", "degree"]) if (f[k]) p.set(k, f[k]);
   for (const k of ["loc", "companies", "exclude", "emp"]) if (f[k].length) p.set(k, f[k].join(","));
-  if (f.visa) p.set("visa", "1"); if (f.noclear) p.set("noclear", "1"); if (f.all) p.set("all", "1");
+  if (f.visa) p.set("visa", "1"); if (f.noclear) p.set("noclear", "1"); if (!f.autoOnly) p.set("all", "1");
   return p.toString();
 }
 const EMP = [["fulltime", "Full-time"], ["contract", "Contract"], ["parttime", "Part-time"], ["internship", "Internship"]];
@@ -1966,7 +2066,8 @@ const FILTERS = [
   ["days", "one", (f) => f.days ? (f.days === 1 ? "Past 24 hours" : `Past ${f.days} days`) : "Date posted"],
   ["verified", "toggle", () => "Verified open"],
   ["titleOnly", "toggle", () => "Title matches only"],
-  ["all", "toggle", () => "Show jobs without Auto Apply"],
+  ["descriptions", "toggle", () => "Include description matches"],
+  ["autoOnly", "toggle", () => "Auto Apply only"],
   ["workplace", "one", (f) => f.workplace ? { remote: "Remote", hybrid: "Hybrid", onsite: "On-site" }[f.workplace] : "Workplace"],
   ["companies", "multi", () => "Companies"],
   ["degree", "one", (f) => f.degree ? `Up to ${{ bachelor: "Bachelor's", master: "Master's", phd: "PhD" }[f.degree]}` : "Degree level"],
@@ -1977,7 +2078,7 @@ const FILTERS = [
   ["emp", "multi", () => "Job type"],
   ["pay", "one", (f) => f.pay ? `Pay $${Math.round(f.pay / 1000)}k+` : "Pay"],
   ["exclude", "multi", () => "Saved exclusions"],
-  ["sort", "one", (f) => f.sort === "newest" ? "Newest first" : "Best match"],
+  ["sort", "one", f => selectedOrder(f) === 'newest' ? 'Newest first' : selectedOrder(f) === 'relevance' ? 'Most relevant' : 'Best résumé match'],
 ];
 const ONE = {
   days: [[0, "Any time"], [1, "Past 24 hours"], [3, "Past 3 days"], [7, "Past week"], [30, "Past month"]],
@@ -1986,7 +2087,7 @@ const ONE = {
   maxexp: [[0, "Any"], [2, "2 years"], [3, "3 years"], [5, "5 years"], [7, "7 years"], [10, "10 years"]],
   min: [[0, "Any"], [50, "50%+"], [60, "60%+"], [70, "70%+"], [80, "80%+"], [90, "90%+"]],
   pay: [[0, "Any"], [60000, "$60k+"], [80000, "$80k+"], [100000, "$100k+"], [120000, "$120k+"], [150000, "$150k+"]],
-  sort: [["", "Best match"], ["newest", "Newest first"]],
+  sort: [["relevance", "Most relevant"], ["", "Best résumé match"], ["newest", "Newest first"]],
 };
 const filterOn = (f, id) => (Array.isArray(f[id]) ? f[id].length : f[id] ? 1 : 0);
 
@@ -1995,8 +2096,9 @@ VIEWS.jobs = async (v) => {
   if (S.feed.view === "saved") S.feed.view = "all"; // the queue has its own page now
   const f = S.feed;
   JobCountries.initialize(f, S.user);
+  if (Object.hasOwn(f,'all')) delete f.all;
   f.exclude = S.user.search.titleExclude ?? f.exclude; // Exclude = the person's saved exclude words
-  S.feedUi = { q: {} };
+  S.feedUi = { q: {}, shown:60 };
   const me = S.user.profile;
   // the page is drawn once; filters and search terms only refresh the parts below (refreshFeed)
   v.innerHTML = `<div class="feedgrid"><div class="feedmain">
@@ -2006,7 +2108,7 @@ VIEWS.jobs = async (v) => {
     <div id="jobSearchBar">
       <form class="job-search" id="jobSearch" role="search" aria-label="Search jobs">
         <div class="search-field">${ICON.search}
-          <input type="search" id="termIn" name="keywords" autocomplete="off" placeholder="Job title, skill or company" aria-label="Job title, skill or company" value="${esc(f.query)}">
+          <input type="search" id="termIn" name="keywords" maxlength="300" aria-describedby="jobSearchTips" autocomplete="off" placeholder="Job title, skill or company" aria-label="Job title, skill or company" value="${esc(f.query)}">
           <button class="erase" type="button" data-erase="termIn" aria-label="Clear keywords">${ICON.x}</button>
         </div>
         <div class="search-field" id="countryPicker">
@@ -2031,8 +2133,10 @@ VIEWS.jobs = async (v) => {
           ${['days','workplace','emp','verified'].map(filterControl).join('')}
           <button class="fchip-btn" type="button" id="moreFilters" aria-expanded="false" aria-controls="morePanel">${searchGlyph.sliders}More filters<span class="extra-count" hidden></span></button>
           <button type="button" class="search-action" id="clearF" hidden>Reset filters</button>
+          <button type="button" id="saveKeyword" class="search-action" title="Add these words to your regular employer searches" hidden>Save search</button>
         </div>
         <div id="morePanel" hidden>
+          <p id="jobSearchTips">Use commas for alternatives or quotes for an exact phrase. Role searches match titles and companies. Skills can also match saved job descriptions.</p>
           <div class="extra-group">
             <label for="cityFilter"><strong>City or region</strong></label>
             <input type="search" id="cityFilter" placeholder="Any city or region" value="${esc(f.where)}" autocomplete="off">
@@ -2054,7 +2158,9 @@ VIEWS.jobs = async (v) => {
       </div>
     </div>
     <div id="countryScope"></div>
+    <div id="indexInfo" aria-live="polite"></div>
     <div id="feedList"></div>
+    <div id="indexFooter"></div>
     <div class="leftpill" id="leftpill"></div>
   </div>
   <aside class="fside" id="fside"></aside></div>`;
@@ -2069,7 +2175,7 @@ VIEWS.jobs = async (v) => {
     // Refilter the last complete response first, including the batch Apply targets.
     // An older request can finish later, but always uses the current selection.
     const capped = redrawLocation?.();
-    if (different && (manual || capped)) refreshFeed(true);
+    if (different && (manual || capped || f.query)) refreshFeed(true);
   });
   const changeCity = () => {
     const city = locationInput.value.trim();
@@ -2099,7 +2205,13 @@ VIEWS.jobs = async (v) => {
       query.value = f.query;
       return;
     }
+    const different = value !== f.query;
     f.query = value;
+    if (different) {
+      S.feedUi.shown = 60;
+      redrawLocation = null;
+      CareerIndex.cancel();
+    }
     f.where = locationInput.value.trim();
     f.loc = [];
     query.value = f.query;
@@ -2143,10 +2255,38 @@ VIEWS.jobs = async (v) => {
   $('#clearF').onclick = () => {
     locationInput.value = '';
     Object.assign(f, { where: '', days: 0, verified: false, titleOnly: false, loc: [], workplace: '', companies: [], min: 0,
-      maxexp: 0, visa: false, noclear: false, emp: [], pay: 0, degree: '', all: false });
+      maxexp: 0, visa: false, noclear: false, emp: [], pay: 0, degree: '', autoOnly: false, descriptions:false });
     S.feedUi.q = {};
     saveFeed();
     refreshFeed();
+  };
+  $('#saveKeyword').onclick = async event => {
+    const button = event.currentTarget;
+    const owner = S.userId;
+    const request = f.query;
+    if (OFF || !request || owner !== f.uid || button.disabled) return;
+    button.disabled = true;
+    try {
+      const current = await api(U());
+      if (owner !== S.userId || !button.isConnected || request !== f.query || f !== S.feed) return;
+      const search = current.search;
+      if (search.autopilot?.enabled) throw new Error('Review saved search settings in Job preferences.');
+      const terms = JobSearch.compile(request).terms;
+      const add = values => {
+        const seen = new Set((values || []).map(JobSearch.clean));
+        return [...(values || []), ...terms.filter(term => !seen.has(JobSearch.clean(term)))];
+      };
+      const body = {...search,keywords:add(search.keywords)};
+      if (search.strictTitles) body.titleInclude = add(search.titleInclude);
+      const updated = await api(`${U()}/search`, {method:'PUT',body});
+      if (owner !== S.userId) return;
+      S.user = updated;
+      if (request === f.query) button.hidden = true;
+      toast('Added to saved searches');
+      searchBoards(true);
+    } catch (error) {
+      if (owner === S.userId) fail(error);
+    } finally { button.disabled = false; }
   };
   $('#refreshJobs').onclick = () => {
     if (OFF) return toast('Reconnect to refresh jobs.', true);
@@ -2159,9 +2299,22 @@ VIEWS.jobs = async (v) => {
   const fl = $("#jobSearchBar");
   fl.addEventListener("click", (e) => {
     const t = e.target.closest("[data-toggle]");
-    if (t) { f[t.dataset.toggle] = !f[t.dataset.toggle]; saveFeed(); return refreshFeed(); }
-    const one = e.target.closest("[data-one]");
-    if (one) { const id = one.dataset.one; f[id] = /^\d+$/.test(one.dataset.v) ? Number(one.dataset.v) : one.dataset.v; one.closest("details").open = false; saveFeed(); return refreshFeed(); }
+    if (t) {
+      const id = t.dataset.toggle;
+      f[id] = !f[id];
+      if (id === 'titleOnly' && f[id]) f.descriptions = false;
+      if (id === 'descriptions' && f[id]) f.titleOnly = false;
+      saveFeed();
+      return refreshFeed();
+    }
+    const one = e.target.closest('[data-one]');
+    if (one) {
+      const id = one.dataset.one === 'sort' && f.query ? 'searchSort' : one.dataset.one;
+      f[id] = /^\d+$/.test(one.dataset.v) ? Number(one.dataset.v) : one.dataset.v;
+      one.closest('details').open = false;
+      saveFeed();
+      return refreshFeed();
+    }
     const clr = e.target.closest("[data-clear]");
     if (clr) { e.preventDefault(); return setMulti(clr.dataset.clear, []); }
     const done = e.target.closest("[data-done]");
@@ -2193,16 +2346,43 @@ VIEWS.jobs = async (v) => {
     if (left < 8) pop.style.transform = `translateX(${8 - left}px)`;
     setTimeout(() => dt.querySelector(".pop input[data-search], .pop input[data-wordin]")?.focus(), 0);
   }));
-  $("#linkrow").onclick = (e) => {
-    if (e.target.id === "top5") applyMany(S.feedData.rows.filter((j) => !j.freshness.changed && (j.score ?? 0) >= S.user.search.minScore).sort((a, b) => (b.score ?? 0) - (a.score ?? 0)).slice(0, 5).map((j) => j.id));
+  $('#indexInfo').onclick = event => {
+    if (event.target.closest('[data-expand-jobs]')) CareerIndex.more();
   };
-  $("#feedList").onclick = async (e) => {
+  $('#indexFooter').onclick = event => {
+    if (event.target.closest('[data-expand-jobs]')) CareerIndex.more();
+    if (event.target.closest('[data-show-next]')) {
+      S.feedUi.shown = (S.feedUi.shown || 60) + 60;
+      redrawLocation?.();
+    }
+  };
+  const manualActions = event => {
+    const add = event.target.closest('[data-index-add]');
+    const hide = event.target.closest('[data-index-hide]');
+    if (!add && !hide) return false;
+    const job = S.feedData.rows[Number(add ? add.dataset.indexAdd : hide.dataset.indexHide)];
+    if (job?.catalog && S.userId === f.uid) {
+      if (add) addJobDialog(job.url);
+      else {
+        CareerIndex.remember(job);
+        redrawLocation?.();
+      }
+    }
+    return true;
+  };
+  $('#linkrow').onclick = event => {
+    if (event.target.id === 'top5' && !event.target.disabled && S.feedData && f.uid === S.userId) {
+      applyMany(S.feedData.side.upNext.map(job=>job.id));
+    }
+  };
+  $('#feedList').onclick = async e => {
+    if (manualActions(e)) return;
     const send = e.target.closest("[data-send]"), save = e.target.closest("[data-save]"), nope = e.target.closest("[data-nope]");
     if (send) { e.stopPropagation(); return applyForMe(send.dataset.send); }
     if (nope) {
       e.stopPropagation();
       const row = nope.closest(".jrow"); row?.classList.add("gone");
-      try { await api(`${U()}/jobs/${encodeURIComponent(nope.dataset.nope)}/status`, { method: "POST", body: { status: "skipped" } }); setTimeout(refreshFeed, 250); toast("Hidden. AutoApply won't apply to it."); }
+      try { await api(`${U()}/jobs/${encodeURIComponent(nope.dataset.nope)}/status`, { method: "POST", body: { status: "skipped" } }); CareerIndex.remember(S.jobsById?.[nope.dataset.nope]); setTimeout(refreshFeed, 250); toast("Hidden. AutoApply won't apply to it."); }
       catch (err) { row?.classList.remove("gone"); fail(err); }
       return;
     }
@@ -2211,7 +2391,7 @@ VIEWS.jobs = async (v) => {
       // a queued job moves out of Jobs into the Queue (left menu)
       const on = save.dataset.on !== "1", row = save.closest(".jrow");
       if (on) row?.classList.add("gone");
-      try { await api(`${U()}/jobs/${encodeURIComponent(save.dataset.save)}/save`, { method: "POST", body: { saved: on } }); toast(on ? "Moved to your Queue" : "Back in Jobs"); await loadUsers(); renderNav(); setTimeout(refreshFeed, 250); }
+      try { await api(`${U()}/jobs/${encodeURIComponent(save.dataset.save)}/save`, { method: "POST", body: { saved: on } }); CareerIndex.invalidateHistory(); if (on) CareerIndex.remember(S.jobsById?.[save.dataset.save]); toast(on ? "Moved to your Queue" : "Back in Jobs"); await loadUsers(); renderNav(); setTimeout(refreshFeed, 250); }
       catch (err) { row?.classList.remove("gone"); fail(err); }
       return;
     }
@@ -2328,16 +2508,76 @@ async function refreshFeed(quiet, force = false) {
   const owner = S.userId;
   const isCurrent = () => seq === feedSeq && owner === S.userId && list === $('#feedList');
   if (!quiet) list.classList.add('loading');
+  const plan = JobSearch.compile(S.feed.query);
+  const signature = JSON.stringify([owner, S.feed.query, S.feed.view]);
+  const switched = list.dataset.search !== signature;
+  if (switched) {
+    list.dataset.search = signature;
+    list.replaceChildren();
+    $('#linkrow').replaceChildren();
+    $('#indexInfo').replaceChildren();
+    $('#indexFooter').replaceChildren();
+    $('#freshState').textContent = 'Searching jobs…';
+    S.feedUi.shown = 60;
+    S.feedData = null;
+  }
+  const previousTop = $('#top5');
+  if (previousTop) previousTop.disabled = true;
+  if (force) CareerIndex.cancel(true);
+  const searchOptions = feedQuery(plan);
+  const emptyFeed = () => ({
+    rows:[],terms:[],total:0,companies:[],counts:{all:0,foryou:0},
+    side:{applied:[],appliedCount:0,inProgress:[],upNext:[]}
+  });
+  const showIndexFirst = () => {
+    // A slow account search must not block the read-only listings. The account
+    // response merges into this same list when ready; never batch unscored rows.
+    if (!isCurrent() || !switched || !pending.rows.length || pending.owner !== owner) return;
+    if (pending.filter.country !== S.feed.country || pending.filter.where !== S.feed.where) return;
+    const preview = searchSummary(emptyFeed(),S.feed,pending,plan,[]);
+    if (!preview.total) return;
+    preview.counts.all = preview.total;
+    $('#freshState').textContent = 'Loading account jobs…';
+    paintFeed(preview,false);
+    redrawLocation = () => {
+      if (!isCurrent()) return false;
+      list.replaceChildren();
+      $('#linkrow').replaceChildren();
+      $('#indexInfo').replaceChildren();
+      $('#indexFooter').replaceChildren();
+      S.feedData = null;
+      return true;
+    };
+  };
+  const pending = CareerIndex.results(S.feed,S.user.search,showIndexFirst);
   let data;
   try {
-    data = await api(`${U()}/feed?${feedQuery()}`, { cache: 'no-store' });
+    data = await api(`${U()}/feed?${searchOptions}`, {
+      cache:'no-store', signal:S.feed.query ? AbortSignal.timeout(18000) : undefined
+    });
   } catch (error) {
     if (!isCurrent()) return;
-    list.classList.remove('loading');
-    if ($('#freshState')) $('#freshState').textContent = 'Unable to refresh. Showing the last loaded list.';
-    return fail(error);
+    if (!S.feed.query) {
+      list.classList.remove('loading');
+      if ($('#freshState')) $('#freshState').textContent = switched ? 'Search failed. Try again.' : 'Unable to refresh. Showing the last loaded list.';
+      return fail(error);
+    }
+    data = {...emptyFeed(),accountUnavailable:true};
   }
   if (!isCurrent()) return;
+  // Keep exact matches even if a broad anchor hit the server's response limit.
+  if (plan.anchors.length && data.total > data.rows.length && !OFF) {
+    const exact = new URLSearchParams(searchOptions);
+    exact.set('q',plan.lookup.join(','));
+    try {
+      const specific = await api(`${U()}/feed?${exact}`,{cache:'no-store',signal:AbortSignal.timeout(9000)});
+      if (!isCurrent()) return;
+      const ids = new Set(data.rows.map(job => job.id));
+      data.rows.push(...specific.rows.filter(job => !ids.has(job.id)));
+    } catch {
+      if (!isCurrent()) return;
+    }
+  }
   // For a truncated page, supplement it with the server's country bucket
   // when offered. Never rely on those buckets for listing or matching countries.
   const country = S.feed.country;
@@ -2346,7 +2586,7 @@ async function refreshFeed(quiet, force = false) {
     const params = new URLSearchParams(feedQuery());
     params.set('loc', bucket.name);
     try {
-      const more = await api(`${U()}/feed?${params}`, { cache: 'no-store' });
+      const more = await api(`${U()}/feed?${params}`, { cache:'no-store',signal:AbortSignal.timeout(9000) });
       if (!isCurrent()) return;
       const included = new Set(data.rows.map(job => job.id));
       data.rows.push(...more.rows.filter(job => !included.has(job.id)));
@@ -2356,15 +2596,23 @@ async function refreshFeed(quiet, force = false) {
     }
   }
   feedWake = Date.now();
-  checkSearchAge(data);
-  const checks = OFF ? null : FreshJobs.batch(data.rows, force);
+  if (!S.feed.query) checkSearchAge(data);
+  else clearTimeout(feedIdleTimer);
+  // Don't spend requests validating unrelated jobs that only hit a broad anchor.
+  const candidates = S.feed.query ? data.rows.filter(job => JobSearch.evidence(job,plan,S.feed)) : data.rows;
+  const checks = OFF ? null : FreshJobs.batch(candidates, force);
   const draw = checking => {
-    const d = filterSearchResult(FreshJobs.filter(data, S.feed, !!OFF), S.feed);
-    d.counts = { ...d.counts, foryou: d.rows.filter(row => row.score >= S.user.search.minScore).length };
+    const wider = CareerIndex.results(S.feed,S.user.search,() => {
+      if (isCurrent()) draw(awaitingChecks);
+    });
+    const settings = S.feed.query ? {...S.feed, titleOnly:false} : S.feed;
+    const freshData = FreshJobs.filter(data, settings, !!OFF);
+    const d = searchSummary(freshData,S.feed,wider,plan,data.rows);
+    d.counts = { ...d.counts, foryou: d.rows.filter(row => !row.catalog && !row.freshness.changed && Number.isFinite(row.score) && row.score >= S.user.search.minScore).length };
     if (S.feed.view === 'all') d.counts.all = d.total;
     const stamp = data.lastSearch?.at;
     const last = stamp && Number.isFinite(Date.parse(stamp)) ? `Last search ${new Date(stamp).toLocaleString()}` : 'No recent search recorded';
-    const status = OFF ? 'Offline copy' : checking ? 'Checking listings…' : `${d.verified.toLocaleString()} verified open`;
+    const status = data.accountUnavailable ? 'Account feed unavailable' : OFF ? 'Offline copy' : checking ? 'Checking listings…' : `${d.verified.toLocaleString()} verified open`;
     const limited = d.sourceTotal > d.sourceCount ? `Showing results from ${d.sourceCount} of ${d.sourceTotal} records` : '';
     const fresh = $('#freshState');
     fresh.textContent = status;
@@ -2373,16 +2621,16 @@ async function refreshFeed(quiet, force = false) {
     $('#refreshJobs').disabled = !!OFF || searchRunning();
     paintFeed(d, checking);
   };
-  let checking = !!checks;
+  let awaitingChecks = !!checks;
   redrawLocation = () => {
-    if (owner !== S.userId || list !== $('#feedList')) return false;
-    draw(checking);
+    if (owner !== S.userId || list !== $('#feedList') || signature !== JSON.stringify([owner, S.feed.query, S.feed.view])) return false;
+    draw(awaitingChecks);
     return data.total > data.rows.length;
   };
-  draw(checking);
+  draw(awaitingChecks);
   if (checks) {
     await checks;
-    checking = false;
+    awaitingChecks = false;
     if (isCurrent()) draw(false);
   }
 }
@@ -2441,10 +2689,23 @@ function showCountryScope(feed, search) {
 
 function paintFeed(d, checking) {
   S.feedData = d;
-  S.jobsById = Object.fromEntries(d.rows.map((j) => [j.id, j]));
+  S.jobsById = Object.fromEntries(d.rows.filter(j=>!j.catalog).map(j=>[j.id,j]));
   if (S.feedCount !== d.counts.all) { S.feedCount = d.counts.all; renderNav(); }
   const f = S.feed, s = S.user.search, st = S.user.stats;
-  const strong = (j) => !j.freshness.changed && (j.score ?? 0) >= s.minScore;
+  const strong = job => !job.freshness.changed && !job.catalog && job.score >= s.minScore;
+  const order = selectedOrder(f);
+  const saveKeyword = $('#saveKeyword');
+  const regular = s.strictTitles ? s.titleInclude : s.keywords;
+  const terms = JobSearch.compile(f.query).terms;
+  saveKeyword.hidden = !terms.length || !!OFF || !!s.autopilot?.enabled ||
+    terms.every(term => regular?.some(saved => JobSearch.clean(saved) === JobSearch.clean(term)));
+  $('#indexInfo').innerHTML = d.indexStatus;
+  const shown = f.query ? S.feedUi.shown || 60 : d.total;
+  const remaining = d.total - shown;
+  $('#indexFooter').innerHTML = remaining > 0
+    ? `<button type="button" class="btn sm" data-show-next>Show ${Math.min(60,remaining)} more jobs</button>`
+    : d.indexStatus.includes('data-expand-jobs') && d.total > 8
+      ? '<button class="search-action" type="button" data-expand-jobs>Search more employers</button>' : '';
   // views
   $("#views").innerHTML = [["all", "Jobs"], ["foryou", "Top matches"]].map(([k, l]) => `<button data-view="${k}" class="${f.view === k ? "on" : ""}">${l}${"" }${k === "foryou" && d.counts.foryou ? `<span class="badge">${d.counts.foryou}</span>` : ""}</button>`).join("");
   showCountryScope(f, s);
@@ -2455,7 +2716,9 @@ function paintFeed(d, checking) {
     const dt = $(`details.fchip[data-f="${id}"]`);
     dt.classList.toggle("on", !!n && id !== "sort");
     dt.querySelector("summary").innerHTML = `${esc(label(f))}${kind === "multi" && n ? ` <span class="n">${n}</span>` : ""} ${searchGlyph.chevron}`;
-    dt.querySelector(".pop").innerHTML = kind === "one" ? ONE[id].map(([k, l]) => `<button data-one="${id}" data-v="${k}" class="${String(f[id] ?? "") === String(k) ? "on" : ""}">${l}${String(f[id] ?? "") === String(k) ? '<span class="tick">✓</span>' : ""}</button>`).join("") : multiMenu(id, d);
+    const choices = id === 'sort' && !f.query ? ONE.sort.slice(1) : ONE[id];
+    const active = id === 'sort' ? order : f[id];
+    dt.querySelector(".pop").innerHTML = kind === "one" ? choices.map(([k, l]) => `<button data-one="${id}" data-v="${k}" class="${String(active ?? "") === String(k) ? "on" : ""}">${l}${String(active ?? "") === String(k) ? '<span class="tick">✓</span>' : ""}</button>`).join("") : multiMenu(id, d);
     const q = S.feedUi.q[id]; if (q) { const inp = dt.querySelector("[data-search]"); if (inp) { inp.value = q; inp.dispatchEvent(new Event("input", { bubbles: true })); } }
   }
   const extraCount = extraFilterIds.filter(id => filterOn(f,id)).length + (f.where ? 1 : 0);
@@ -2465,19 +2728,21 @@ function paintFeed(d, checking) {
   $('#moreFilters').classList.toggle('on', extraCount > 0);
   $('#clearF').hidden = !f.where && !FILTERS.some(([id]) => id !== 'sort' && id !== 'exclude' && filterOn(f, id));
   const results = d.total.toLocaleString();
-  const topCount = Math.min(5, d.rows.filter(strong).length);
+  const topCount = d.side.upNext.length;
   $('#linkrow').innerHTML = `<span class="total-jobs" aria-live="polite">${results} ${d.total === 1 ? 'job' : 'jobs'}</span>
     ${topCount ? `<button class="blackbtn" type="button" id="top5">Apply to top ${topCount}</button>` : ''}`;
   // the list
-  $("#feedList").innerHTML = (d.rows.length ? `<div class="jlist">${d.rows.map((j) => `<div class="jrow" data-open="${esc(j.id)}">${logoFor(j.company)}
+  $("#feedList").innerHTML = (d.rows.length ? `<div class="jlist">${d.rows.slice(0,shown).map((j,i) => j.catalog ? indexRow(j,i) : `<div class="jrow" data-open="${esc(j.id)}">${logoFor(j.company)}
       <div class="jmain"><div class="jt">${esc(j.title)}</div>
         <div class="jm">${esc(j.company)} · ${j.locCount > 1 ? `${f.country ? esc(JobCountries.label(f.country)) + ' · ' : ''}${j.locCount} locations` : esc(String(j.location ?? "").split(/\s*[·;|]\s*/)[0].slice(0, 60))}${/remote/i.test(j.location ?? "") ? " · Remote" : /hybrid/i.test(j.location ?? "") ? " · Hybrid" : ""} · ${esc(FreshJobs.when(j))} · <span style="font-weight:600" class="${j.freshness.live ? 'good' : ''}">${esc(FreshJobs.badge(j))}</span>${j.pay ? ` · ${esc(j.pay)}` : ""}
           ${j.status === "needs_input" && f.view === "saved" ? `<span class="chip needs_input">Waiting for your answer in For you</span>` : j.status !== "matched" ? statusChip(j.status) : ""}${!j.autoApply ? `<span class="chip">Apply yourself</span>` : ""}</div>
-        <div class="jk">${j.freshness.changed ? "Review updated listing" : j.score != null ? `<span class="${strong(j) ? "good" : ""}">${j.score}% match</span>` : ""}${!j.freshness.changed && j.matched?.length ? ` · ${FreshJobs.matchesTitle(j, j.matched) ? "title match" : "keyword match"}: ${j.matched.slice(0, 4).map(esc).join(", ")}` : ""}</div></div>
+        <div class="jk">${j.freshness.changed ? "Review updated listing" : j.score != null ? `<span class="${strong(j) ? "good" : ""}">${j.score}% match</span>` : ""}${evidenceLabel(j) ? ` · ${evidenceLabel(j)}` : ""}</div></div>
       <button class="tbtn queue ${j.saved ? "on" : ""}" data-save="${esc(j.id)}" data-on="${j.saved ? 1 : 0}" title="${j.saved ? "Remove from your queue" : "Add to your queue, then apply to all of them in one click"}">${j.saved ? "✓ In queue" : "＋ Queue"}</button>
       <button class="tbtn nope" data-nope="${esc(j.id)}" title="Hide this job and show others">Not interested</button>
-      <button class="tbtn send" data-send="${esc(j.id)}" title="Apply for me"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M21 3 10 14M21 3l-7 18-4-7-7-4 18-7Z"/></svg>Apply for me</button></div>`).join("")}</div>`
-    : `<div class="card empty"><div class="big">${ICON.search}</div><p>${f.view === "saved" ? "Your queue is empty. Press <b>＋ Queue</b> on the jobs you want, then <b>Apply to all</b> here and AutoApply applies to every one of them. Questions only you can answer wait in For you." : checking ? "Checking current employer postings…"
+      ${!j.autoApply ? manualLink(j.url) : `<button class="tbtn send" data-send="${esc(j.id)}" title="Apply for me"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M21 3 10 14M21 3l-7 18-4-7-7-4 18-7Z"/></svg>Apply for me</button>`}</div>`).join("")}</div>`
+    : `<div class="card empty"><div class="big">${ICON.search}</div><p>${f.view === "saved" ? "Your queue is empty. Press <b>＋ Queue</b> on the jobs you want, then <b>Apply to all</b> here and AutoApply applies to every one of them. Questions only you can answer wait in For you." : d.indexBusy ? "Searching recent postings…" : checking ? "Checking current employer postings…"
+      : d.accountUnavailable ? "Account jobs couldn’t be loaded. Try refreshing, or check your connection."
+      : f.query && f.view === "foryou" ? "No scored matches yet. Select Jobs to see other relevant postings."
       : f.country ? `No matching jobs in ${esc(JobCountries.label(f.country))}. Try All countries, adjust your filters, or refresh jobs.`
       : d.sourceCount || d.counts.all ? "No open jobs match these filters. Adjust the filters or refresh jobs."
       : f.query || f.where ? "No jobs found. Try another keyword or a wider location."
@@ -2520,6 +2785,7 @@ S.track = store.get("aa.track") || "all";
 // The Queue (left menu): jobs the person picked. "Apply to all" applies to every one that's ready; "Remove" puts a job
 // back in Jobs. Jobs that applied leave the queue by themselves.
 VIEWS.queue = async (v) => {
+  CareerIndex.invalidateHistory();
   const d = await api(`${U()}/feed?view=saved&all=1&limit=1000`);
   if (!v.isConnected) return;
   const checks = OFF ? null : FreshJobs.batch(d.rows);
@@ -2533,7 +2799,7 @@ VIEWS.queue = async (v) => {
       ${j.score != null && !j.freshness.changed ? `<div class="jk"><span class="${(j.score ?? 0) >= S.user.search.minScore ? "good" : ""}">${j.score}% match</span></div>` : ""}
         ${["failed", "needs_input"].includes(j.status) ? whyBox(j, { compact: true }) : ""}</div>
       <button class="tbtn nope" data-unqueue="${esc(j.id)}" title="Take it out of the queue; it goes back to Jobs">Remove</button>
-      <button class="tbtn send" ${j.freshness.closed ? 'disabled' : ''} data-send="${esc(j.id)}" title="Apply to this one now"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M21 3 10 14M21 3l-7 18-4-7-7-4 18-7Z"/></svg>Apply for me</button></div>`;
+      ${!j.autoApply ? manualLink(j.url) : `<button class="tbtn send" ${j.freshness.closed ? 'disabled' : ''} data-send="${esc(j.id)}" title="Apply to this one now"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M21 3 10 14M21 3l-7 18-4-7-7-4 18-7Z"/></svg>Apply for me</button>`}</div>`;
   v.innerHTML = `<h1>Queue</h1><p class="sub">Jobs you picked to apply to. Apply to all of them in one click; remove a job to put it back in Jobs.</p>
     ${rows.length ? `${queueBar(rows)}<div class="card" style="padding:4px 16px"><div class="jlist">${rows.map(row).join("")}</div></div>`
       : `<div class="card empty"><div class="big">${ICON.clipboard}</div><p>Your queue is empty. In <a class="l" data-tab="jobs">Jobs</a>, press <b>＋ Queue</b> on the jobs you want and they move here. Then press <b>Apply to all</b>.</p></div>`}`;
@@ -2793,8 +3059,8 @@ VIEWS.preferences = async (v) => {
       <label class="f wide"><span>Companies you skipped</span><input id="skipCompanies" value="${list(s.skipCompanies)}"><small>Jobs at these companies are left out. Remove a name to see its jobs again. Comma separated.</small></label>
       <label class="f wide"><span>Locations</span><input id="locations" value="${list(s.locations)}"></label>
       <label class="perm" style="border:0;padding:0"><span class="switch"><input id="remoteOk" type="checkbox" ${s.remoteOk ? "checked" : ""}><span></span></span><span class="txt"><b>Include remote jobs anywhere</b></span></label>
-      <label class="perm" style="border:0;padding:0"><span class="switch"><input id="everywhere" type="checkbox" ${s.searchEverywhere !== false ? "checked" : ""}><span></span></span><span class="txt"><b>Search everywhere</b><small>Also search the ${"~"}50 employer job boards AutoApply knows (banks, insurers, tech companies with roles in Canada), not only the companies listed below</small></span></label>
-      <label class="perm" style="border:0;padding:0"><span class="switch"><input id="strictTitles" type="checkbox" ${s.strictTitles ? "checked" : ""}><span></span></span><span class="txt"><b>Only match job titles</b><small>Off: a job fits when your search terms appear anywhere in it (like Tsenta). On: only in the title.</small></span></label>
+      <label class="perm" style="border:0;padding:0"><span class="switch"><input id="everywhere" type="checkbox" ${s.searchEverywhere !== false ? "checked" : ""}><span></span></span><span class="txt"><b>Search everywhere</b><small>Include the built-in employer boards and daily public keyword index (recent job titles, up to 30 days), not only the companies listed below</small></span></label>
+      <label class="perm" style="border:0;padding:0"><span class="switch"><input id="strictTitles" type="checkbox" ${s.strictTitles ? "checked" : ""}><span></span></span><span class="txt"><b>Only match job titles</b><small>For regular discovery, check titles only instead of full postings. Use the job filters for an individual search.</small></span></label>
     </div></div>
     <div class="card"><h2>How much to apply</h2><div style="height:10px"></div><div class="form">
       <label class="f"><span>Applications per day (max)</span><input id="dailyCap" type="number" min="0" value="${s.dailyCap}"></label>
