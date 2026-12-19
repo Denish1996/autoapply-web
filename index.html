@@ -615,6 +615,39 @@ input:focus, select:focus, textarea:focus { outline: 2px solid color-mix(in srgb
   #filters .fchip > summary, #filters .fchip-btn { font-size:12px; padding:5px 7px; }
 }
 
+
+/* Country selection stays independent of the postings in the current page. */
+.job-search #countryPicker { position:relative; cursor:default; scroll-margin-top:16px; }
+#placeIn { border:none; background:none; padding:0; display:flex; align-items:center; gap:10px; width:100%; min-width:0; height:34px; cursor:pointer; color:var(--ink); font:inherit; font-size:15px; text-align:left; }
+#placeIn .ico { width:19px; height:19px; color:var(--muted); stroke-width:1.7; }
+#placeIn .ico:last-child { width:15px; height:15px; margin-left:auto; }
+#countrySelected { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#countryMenu { position:absolute; z-index:36; top:calc(100% + 15px); right:0; width:clamp(310px,100%,415px); max-width:calc(100vw - 16px); padding:10px 8px 7px; background:var(--panel); color:var(--ink); border:1px solid var(--line); border-radius:14px; box-shadow:0 12px 34px rgba(20,25,40,.14); }
+#countryMenu .country-input { display:flex; gap:8px; align-items:center; padding:0 11px; margin:0 3px 5px; background:var(--bg); color:var(--muted); border:1px solid var(--line); border-radius:8px; }
+#countryMenu .country-input:focus-within { border-color:var(--accent); }
+#countryMenu #countrySearch { height:38px; font-size:14px; }
+#countryMenu .country-locate { display:flex; gap:9px; align-items:center; padding:0 12px; color:var(--accent); font-weight:550; }
+#countryMenu .country-locate .ico { width:17px; height:17px; }
+#detectCountry { color:inherit; padding:10px 0; border:0; background:none; font:inherit; font-size:14px; width:100%; text-align:left; cursor:pointer; }
+#detectCountry:hover { text-decoration:underline; }
+#countryList { max-height:min(310px, 40vh); max-height:min(310px, 40dvh); overflow-y:auto; overscroll-behavior:contain; border-top:1px solid var(--line); padding-top:5px; }
+#countryList [role=option] { cursor:pointer; display:flex; gap:10px; align-items:center; justify-content:space-between; padding:8px 12px; min-height:38px; border-radius:7px; font-weight:400; font-size:14px; }
+#countryList [role=option] > span:last-child { font-size:12px; font-family:var(--mono); color:var(--muted); }
+#countryList [role=option]:is(:hover,.highlight) { background:var(--chip); }
+#countryList [aria-selected=true] { background:var(--accent-soft); color:var(--accent); font-weight:550; }
+#countryList [aria-selected=true] > span:last-child { font-weight:600; color:var(--accent); font-size:15px; }
+#countryHint:not(:empty), .country-empty, .country-help { color:var(--muted); font-size:12px; padding:6px 12px; }
+#countryScope:not(:empty) { font-size:13px; margin:8px 0 0; color:var(--ink2); }
+#countryScope button { color:var(--accent); }
+#cityFilter { width:min(300px,100%); padding:8px 12px; border:1px solid var(--line); background:var(--panel); color:var(--ink); border-radius:8px; font:inherit; font-size:14px; }
+@container jobs (max-width:750px) {
+  #placeIn { font-size:14px; gap:7px; }
+}
+@container jobs (max-width:610px) {
+  #countryMenu { left:0; right:auto; width:min(380px,calc(100vw - 32px)); top:calc(100% + 12px); }
+  #countryList [role=option] { min-height:42px; }
+  #countryMenu #countrySearch { font-size:16px; }
+}
 </style>
 </head>
 <body>
@@ -649,7 +682,9 @@ input:focus, select:focus, textarea:focus { outline: 2px solid color-mix(in srgb
   #device-panel[hidden] {display:none}
   #device-panel .card {border-top:3px solid var(--brand, #24459c)}
 </style>
-<script src="./fresh-jobs-v1.js"></script>
+<script src="./country-index-v1.js"></script>
+<script src="./job-countries-v1.js"></script>
+<script src="./fresh-jobs-v1.js?countries=1"></script>
 <script src="./device-v1.js?feed=1"></script>
 <div class="toasts" id="toasts"></div>
 
@@ -1876,7 +1911,7 @@ function inSearchPlace(job, where) {
   });
 }
 function filterSearchResult(data, f) {
-  const rows = data.rows.filter(job => inSearchPlace(job, f.where));
+  const rows = data.rows.filter(job => JobCountries.matches(job, f.country) && inSearchPlace(job, f.where));
   return { ...data, rows, total: rows.length,
     verified: rows.filter(job => job.freshness.live).length,
     side: { ...data.side, upNext: rows.filter(job => job.status === 'matched' && !job.freshness.changed && job.score >= S.user.search.minScore)
@@ -1912,7 +1947,7 @@ function addJobDialog(initial = '') {
   field.focus();
 }
 
-const FEED_DEFAULT = { query: "", where: "", view: "all", days: 0, verified: false, titleOnly: false, loc: [], workplace: "", companies: [], exclude: [], min: 0, sort: "newest", maxexp: 0, visa: false, noclear: false, emp: [], pay: 0, degree: "", all: false };
+const FEED_DEFAULT = { query: "", country: "", countryMode: "", where: "", view: "all", days: 0, verified: false, titleOnly: false, loc: [], workplace: "", companies: [], exclude: [], min: 0, sort: "newest", maxexp: 0, visa: false, noclear: false, emp: [], pay: 0, degree: "", all: false };
 function loadFeed() { try { return { ...FEED_DEFAULT, ...JSON.parse(store.get(`aa.feed.${S.userId}`) || "{}") }; } catch { return { ...FEED_DEFAULT }; } }
 function saveFeed() { store.set(`aa.feed.${S.userId}`, JSON.stringify(S.feed)); }
 const agoText = (t) => { const ms = Date.now() - Date.parse(t); if (!t || Number.isNaN(ms)) return ""; const m = Math.floor(ms / 60e3), h = Math.floor(m / 60), d = Math.floor(h / 24); return m < 2 ? "1 minute ago" : m < 60 ? `${m} minutes ago` : h < 24 ? `${h} hour${h > 1 ? "s" : ""} ago` : d === 1 ? "1 day ago" : d < 30 ? `${d} days ago` : `${Math.floor(d / 30)} months ago`; };
@@ -1959,8 +1994,7 @@ VIEWS.jobs = async (v) => {
   if (S.feed?.uid !== S.userId) S.feed = { ...loadFeed(), uid: S.userId };
   if (S.feed.view === "saved") S.feed.view = "all"; // the queue has its own page now
   const f = S.feed;
-  if (!f.where && f.loc?.length) f.where = f.loc.join('; ');
-  f.loc = [];
+  JobCountries.initialize(f, S.user);
   f.exclude = S.user.search.titleExclude ?? f.exclude; // Exclude = the person's saved exclude words
   S.feedUi = { q: {} };
   const me = S.user.profile;
@@ -1975,10 +2009,20 @@ VIEWS.jobs = async (v) => {
           <input type="search" id="termIn" name="keywords" autocomplete="off" placeholder="Job title, skill or company" aria-label="Job title, skill or company" value="${esc(f.query)}">
           <button class="erase" type="button" data-erase="termIn" aria-label="Clear keywords">${ICON.x}</button>
         </div>
-        <div class="search-field">${searchGlyph.pin}
-          <input type="search" id="placeIn" name="location" list="placeOptions" autocomplete="off" placeholder="City, country or remote" aria-label="City, country or remote" value="${esc(f.where)}">
-          <button class="erase" type="button" data-erase="placeIn" aria-label="Clear location">${ICON.x}</button>
-          <datalist id="placeOptions"></datalist>
+        <div class="search-field" id="countryPicker">
+          <button type="button" id="placeIn" aria-haspopup="dialog" aria-expanded="false" aria-controls="countryMenu">
+            ${searchGlyph.pin}<span id="countrySelected">${esc(JobCountries.label(f.country))}</span>${searchGlyph.chevron}
+          </button>
+          <div id="countryMenu" hidden role="dialog" aria-label="Choose job country">
+            <div class="country-input">${ICON.search}
+              <input type="search" id="countrySearch" role="combobox" autocomplete="off" spellcheck="false"
+                placeholder="Search countries" aria-label="Search countries" aria-controls="countryList" aria-autocomplete="list" aria-expanded="false">
+            </div>
+            <div class="country-locate">${searchGlyph.pin}<button type="button" id="detectCountry">Use my location</button></div>
+            <div id="countryHint" role="status"></div>
+            <div id="countryList" role="listbox" aria-label="Countries and territories"></div>
+            <div class="country-help">Your device finds your country. AutoApply never sends your coordinates.</div>
+          </div>
         </div>
         <button class="btn primary" type="submit" id="searchJobs">Search<span class="search-noun"> jobs</span></button>
       </form>
@@ -1989,6 +2033,10 @@ VIEWS.jobs = async (v) => {
           <button type="button" class="search-action" id="clearF" hidden>Reset filters</button>
         </div>
         <div id="morePanel" hidden>
+          <div class="extra-group">
+            <label for="cityFilter"><strong>City or region</strong></label>
+            <input type="search" id="cityFilter" placeholder="Any city or region" value="${esc(f.where)}" autocomplete="off">
+          </div>
           <div class="extra-group"><strong>Role and compensation</strong><div class="extra-fields">${extraFilterIds.slice(0,5).map(filterControl).join('')}</div></div>
           <div class="extra-group"><strong>Matching and eligibility</strong><div class="extra-fields">${extraFilterIds.slice(5).map(filterControl).join('')}</div></div>
           <div class="extra-actions"><button class="search-action" type="button" data-tab="preferences">Job preferences</button>
@@ -2005,6 +2053,7 @@ VIEWS.jobs = async (v) => {
         ${filterControl('sort')}
       </div>
     </div>
+    <div id="countryScope"></div>
     <div id="feedList"></div>
     <div class="leftpill" id="leftpill"></div>
   </div>
@@ -2013,7 +2062,35 @@ VIEWS.jobs = async (v) => {
   // ---- static wiring (once) ----
   $("#views").onclick = (e) => { const b = e.target.closest("[data-view]"); if (!b) return; f.view = b.dataset.view; saveFeed(); refreshFeed(); };
   const query = $('#termIn');
-  const locationInput = $('#placeIn');
+  const locationInput = $('#cityFilter');
+  redrawLocation = null;
+  JobCountries.mount(f, (code, manual, different) => {
+    saveFeed();
+    // Refilter the last complete response first, including the batch Apply targets.
+    // An older request can finish later, but always uses the current selection.
+    const capped = redrawLocation?.();
+    if (different && (manual || capped)) refreshFeed(true);
+  });
+  const changeCity = () => {
+    const city = locationInput.value.trim();
+    if (city === f.where || f !== S.feed || !locationInput.isConnected) return;
+    f.where = city;
+    saveFeed();
+    redrawLocation?.();
+  };
+  let cityTimer;
+  locationInput.oninput = () => {
+    clearTimeout(cityTimer);
+    cityTimer = setTimeout(changeCity, 200);
+  };
+  locationInput.onchange = changeCity;
+  locationInput.onkeydown = event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      changeCity();
+      displayFilters(false);
+    }
+  };
   const form = $('#jobSearch');
   function runSearch() {
     const value = query.value.trim();
@@ -2042,14 +2119,12 @@ VIEWS.jobs = async (v) => {
       field.focus();
       runSearch();
     } else if (!event.target.closest('input,button')) {
-      event.target.closest('.search-field')?.querySelector('input')?.focus();
+      event.target.closest('.search-field:not(#countryPicker)')?.querySelector('input')?.focus();
     }
   };
-  for (const field of [query, locationInput]) {
-    field.addEventListener('search', () => {
-      if (!field.value && (field === query ? f.query : f.where)) runSearch();
-    });
-  }
+  query.addEventListener('search', () => {
+    if (!query.value && f.query) runSearch();
+  });
   const more = $('#moreFilters');
   const panel = $('#morePanel');
   const displayFilters = opened => {
@@ -2066,7 +2141,8 @@ VIEWS.jobs = async (v) => {
     if (event.key === 'Escape' && !panel.hidden && !panel.querySelector('details[open]')) displayFilters(false);
   });
   $('#clearF').onclick = () => {
-    Object.assign(f, { days: 0, verified: false, titleOnly: false, loc: [], workplace: '', companies: [], min: 0,
+    locationInput.value = '';
+    Object.assign(f, { where: '', days: 0, verified: false, titleOnly: false, loc: [], workplace: '', companies: [], min: 0,
       maxexp: 0, visa: false, noclear: false, emp: [], pay: 0, degree: '', all: false });
     S.feedUi.q = {};
     saveFeed();
@@ -2187,6 +2263,7 @@ async function askAutoApply() {
 
 /** Fetch the feed for the current filters and repaint only what depends on it (no page reload). */
 let feedSeq = 0;
+let redrawLocation = null;
 let feedIdleTimer = null;
 let feedWake = 0;
 const refreshingProfiles = new Set();
@@ -2261,6 +2338,23 @@ async function refreshFeed(quiet, force = false) {
     return fail(error);
   }
   if (!isCurrent()) return;
+  // For a truncated page, supplement it with the server's country bucket
+  // when offered. Never rely on those buckets for listing or matching countries.
+  const country = S.feed.country;
+  const bucket = country && data.countries?.find(place => JobCountries.resolve(place.name) === country);
+  if (!OFF && bucket && data.total > data.rows.length) {
+    const params = new URLSearchParams(feedQuery());
+    params.set('loc', bucket.name);
+    try {
+      const more = await api(`${U()}/feed?${params}`, { cache: 'no-store' });
+      if (!isCurrent()) return;
+      const included = new Set(data.rows.map(job => job.id));
+      data.rows.push(...more.rows.filter(job => !included.has(job.id)));
+    } catch {
+      if (!isCurrent()) return;
+      // The broad page is still usable when a supplemental request fails.
+    }
+  }
   feedWake = Date.now();
   checkSearchAge(data);
   const checks = OFF ? null : FreshJobs.batch(data.rows, force);
@@ -2279,12 +2373,72 @@ async function refreshFeed(quiet, force = false) {
     $('#refreshJobs').disabled = !!OFF || searchRunning();
     paintFeed(d, checking);
   };
-  draw(!!checks);
+  let checking = !!checks;
+  redrawLocation = () => {
+    if (owner !== S.userId || list !== $('#feedList')) return false;
+    draw(checking);
+    return data.total > data.rows.length;
+  };
+  draw(checking);
   if (checks) {
     await checks;
+    checking = false;
     if (isCurrent()) draw(false);
   }
 }
+
+// A saved board search can be narrower than the country chosen in Jobs.
+// Browsing and device detection never change a profile or saved search.
+function showCountryScope(feed, search) {
+  const target = $('#countryScope');
+  const locations = search.locations || [];
+  const selected = feed.country;
+  target.replaceChildren();
+  if (!selected || !locations.length || locations.some(place => JobCountries.resolve(place) === selected)) return;
+  const name = JobCountries.label(selected);
+  const owner = S.userId;
+  const note = document.createElement('span');
+  note.textContent = `Your saved search may limit results in ${name}.`;
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'search-action';
+  target.append(note, button);
+  if (OFF || search.autopilot?.enabled) {
+    button.dataset.tab = 'preferences';
+    button.textContent = 'Job preferences';
+    return;
+  }
+  button.textContent = `Add ${name} to saved search`;
+  button.onclick = async () => {
+    if (feed !== S.feed || owner !== S.userId || selected !== feed.country || OFF) return;
+    button.disabled = true;
+    try {
+      const current = await api(U());
+      if (owner !== S.userId || feed !== S.feed || selected !== feed.country || !target.isConnected) return;
+      const saved = current.search.locations || [];
+      if (!saved.length || saved.some(place => JobCountries.resolve(place) === selected)) {
+        S.user = current;
+      } else {
+        if (current.search.autopilot?.enabled) throw new Error('Review your locations in Job preferences.');
+        const updated = await api(`${U()}/search`, {
+          method: 'PUT', body: { ...current.search, locations: [...saved, name] }
+        });
+        if (owner !== S.userId) return;
+        S.user = updated;
+        toast(`${name} added to saved search`);
+      }
+      if (owner === S.userId && S.tab === 'jobs') {
+        refreshFeed(true);
+        searchBoards(true);
+      }
+    } catch (error) {
+      if (owner === S.userId) fail(error);
+    } finally {
+      button.disabled = false;
+    }
+  };
+}
+
 function paintFeed(d, checking) {
   S.feedData = d;
   S.jobsById = Object.fromEntries(d.rows.map((j) => [j.id, j]));
@@ -2293,12 +2447,7 @@ function paintFeed(d, checking) {
   const strong = (j) => !j.freshness.changed && (j.score ?? 0) >= s.minScore;
   // views
   $("#views").innerHTML = [["all", "Jobs"], ["foryou", "Top matches"]].map(([k, l]) => `<button data-view="${k}" class="${f.view === k ? "on" : ""}">${l}${"" }${k === "foryou" && d.counts.foryou ? `<span class="badge">${d.counts.foryou}</span>` : ""}</button>`).join("");
-  const places = new Set(['Remote', ...(d.countries ?? []).map(c => c.name), ...(s.locations || [])]);
-  for (const row of d.rows.slice(0, 120)) {
-    const first = String(row.location || '').split(/[·;,|]/)[0].trim();
-    if (first && first.length < 45) places.add(first);
-  }
-  $('#placeOptions').innerHTML = [...places].map(place => `<option value="${esc(place)}"></option>`).join('');
+  showCountryScope(f, s);
   // filters: labels always; menus rebuilt in place (the open one stays open)
   for (const [id, kind, label] of FILTERS) {
     const n = filterOn(f, id);
@@ -2309,12 +2458,12 @@ function paintFeed(d, checking) {
     dt.querySelector(".pop").innerHTML = kind === "one" ? ONE[id].map(([k, l]) => `<button data-one="${id}" data-v="${k}" class="${String(f[id] ?? "") === String(k) ? "on" : ""}">${l}${String(f[id] ?? "") === String(k) ? '<span class="tick">✓</span>' : ""}</button>`).join("") : multiMenu(id, d);
     const q = S.feedUi.q[id]; if (q) { const inp = dt.querySelector("[data-search]"); if (inp) { inp.value = q; inp.dispatchEvent(new Event("input", { bubbles: true })); } }
   }
-  const extraCount = extraFilterIds.filter(id => filterOn(f,id)).length;
+  const extraCount = extraFilterIds.filter(id => filterOn(f,id)).length + (f.where ? 1 : 0);
   const extraBadge = $('#moreFilters .extra-count');
   extraBadge.hidden = !extraCount;
   extraBadge.textContent = String(extraCount);
   $('#moreFilters').classList.toggle('on', extraCount > 0);
-  $('#clearF').hidden = !FILTERS.some(([id]) => id !== 'sort' && id !== 'exclude' && filterOn(f, id));
+  $('#clearF').hidden = !f.where && !FILTERS.some(([id]) => id !== 'sort' && id !== 'exclude' && filterOn(f, id));
   const results = d.total.toLocaleString();
   const topCount = Math.min(5, d.rows.filter(strong).length);
   $('#linkrow').innerHTML = `<span class="total-jobs" aria-live="polite">${results} ${d.total === 1 ? 'job' : 'jobs'}</span>
@@ -2322,17 +2471,19 @@ function paintFeed(d, checking) {
   // the list
   $("#feedList").innerHTML = (d.rows.length ? `<div class="jlist">${d.rows.map((j) => `<div class="jrow" data-open="${esc(j.id)}">${logoFor(j.company)}
       <div class="jmain"><div class="jt">${esc(j.title)}</div>
-        <div class="jm">${esc(j.company)} · ${j.locCount > 1 ? `${j.locCount} Locations` : esc(String(j.location ?? "").split(/\s*[·;|]\s*/)[0].slice(0, 60))}${/remote/i.test(j.location ?? "") ? " · Remote" : /hybrid/i.test(j.location ?? "") ? " · Hybrid" : ""} · ${esc(FreshJobs.when(j))} · <span style="font-weight:600" class="${j.freshness.live ? 'good' : ''}">${esc(FreshJobs.badge(j))}</span>${j.pay ? ` · ${esc(j.pay)}` : ""}
+        <div class="jm">${esc(j.company)} · ${j.locCount > 1 ? `${f.country ? esc(JobCountries.label(f.country)) + ' · ' : ''}${j.locCount} locations` : esc(String(j.location ?? "").split(/\s*[·;|]\s*/)[0].slice(0, 60))}${/remote/i.test(j.location ?? "") ? " · Remote" : /hybrid/i.test(j.location ?? "") ? " · Hybrid" : ""} · ${esc(FreshJobs.when(j))} · <span style="font-weight:600" class="${j.freshness.live ? 'good' : ''}">${esc(FreshJobs.badge(j))}</span>${j.pay ? ` · ${esc(j.pay)}` : ""}
           ${j.status === "needs_input" && f.view === "saved" ? `<span class="chip needs_input">Waiting for your answer in For you</span>` : j.status !== "matched" ? statusChip(j.status) : ""}${!j.autoApply ? `<span class="chip">Apply yourself</span>` : ""}</div>
         <div class="jk">${j.freshness.changed ? "Review updated listing" : j.score != null ? `<span class="${strong(j) ? "good" : ""}">${j.score}% match</span>` : ""}${!j.freshness.changed && j.matched?.length ? ` · ${FreshJobs.matchesTitle(j, j.matched) ? "title match" : "keyword match"}: ${j.matched.slice(0, 4).map(esc).join(", ")}` : ""}</div></div>
       <button class="tbtn queue ${j.saved ? "on" : ""}" data-save="${esc(j.id)}" data-on="${j.saved ? 1 : 0}" title="${j.saved ? "Remove from your queue" : "Add to your queue, then apply to all of them in one click"}">${j.saved ? "✓ In queue" : "＋ Queue"}</button>
       <button class="tbtn nope" data-nope="${esc(j.id)}" title="Hide this job and show others">Not interested</button>
       <button class="tbtn send" data-send="${esc(j.id)}" title="Apply for me"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M21 3 10 14M21 3l-7 18-4-7-7-4 18-7Z"/></svg>Apply for me</button></div>`).join("")}</div>`
-    : `<div class="card empty"><div class="big">${ICON.search}</div><p>${f.view === "saved" ? "Your queue is empty. Press <b>＋ Queue</b> on the jobs you want, then <b>Apply to all</b> here and AutoApply applies to every one of them. Questions only you can answer wait in For you." : checking ? "Checking current employer postings…" : d.sourceCount || d.counts.all ? "No open jobs match these filters. Adjust the filters or refresh jobs."
+    : `<div class="card empty"><div class="big">${ICON.search}</div><p>${f.view === "saved" ? "Your queue is empty. Press <b>＋ Queue</b> on the jobs you want, then <b>Apply to all</b> here and AutoApply applies to every one of them. Questions only you can answer wait in For you." : checking ? "Checking current employer postings…"
+      : f.country ? `No matching jobs in ${esc(JobCountries.label(f.country))}. Try All countries, adjust your filters, or refresh jobs.`
+      : d.sourceCount || d.counts.all ? "No open jobs match these filters. Adjust the filters or refresh jobs."
       : f.query || f.where ? "No jobs found. Try another keyword or a wider location."
       : d.lastSearch && !d.lastSearch.newMatches ? `<b>${esc(d.lastSearch.message)}</b><br><span class="muted" style="font-size:13px">Last searched ${esc(agoText(d.lastSearch.at))}.${d.lastSearch.busy ? " A few company sites were busy and are searched again next time." : ""}</span>`
       : "No jobs yet. Add your keywords in Job preferences, then refresh jobs."}</p>
-      ${f.view !== "saved" && !d.counts.all && d.lastSearch?.hint ? searchHint(d.lastSearch).replace('class="row"', 'class="row" style="justify-content:center;margin-top:8px"') : ""}</div>`);
+      ${f.view !== "saved" && !f.country && !d.counts.all && d.lastSearch?.hint ? searchHint(d.lastSearch).replace('class="row"', 'class="row" style="justify-content:center;margin-top:8px"') : ""}</div>`);
   $("#feedList").classList.remove("loading");
   $("#leftpill").innerHTML = `<b>${Math.max(0, (s.dailyCap ?? 0) - (st.submittedToday ?? 0))}</b> applications left today <a class="l" data-tab="preferences">Change</a>`;
   // side panel (the ask box keeps what's typed)

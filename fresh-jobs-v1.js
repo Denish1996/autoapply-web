@@ -71,26 +71,37 @@ const FreshJobs = (() => {
         break;
       case 'lever':
         for (const item of data) {
-          add(item.id, item.text, uniq([item.categories?.location, item.workplaceType]), item.createdAt, { label: 'Created' });
+          const extra = Array.isArray(item.categories?.allLocations) ? item.categories.allLocations : [];
+          add(item.id, item.text, uniq([item.categories?.location, item.workplaceType]), item.createdAt, {
+            label: 'Created', countries: [item.country], otherLocations: extra
+          });
         }
         complete = Array.isArray(data) && data.length === list.size;
         break;
       case 'ashby':
         for (const item of data.jobs) {
           add(item.id, item.title, uniq([item.location, item.isRemote ? 'Remote' : '', item.workplaceType]),
-            item.publishedAt, { removed: item.isListed === false });
+            item.publishedAt, {
+              removed: item.isListed === false,
+              countries: [item.address?.postalAddress?.addressCountry],
+              otherLocations: Array.isArray(item.secondaryLocations)
+                ? item.secondaryLocations.map(place => place.address?.postalAddress?.addressCountry || place.location) : []
+            });
         }
         complete = list.size === data.jobs.length && !data.nextPage && !data.hasMore;
         break;
       case 'workable':
         for (const item of data.jobs) {
-          add(item.shortcode, item.title, '', item.published_on);
+          add(item.shortcode, item.title, '', item.published_on, {
+            countries: [item.country_code || item.country],
+            otherLocations: Array.isArray(item.locations) ? item.locations.map(place => place.country_code || place.country || place.city) : []
+          });
         }
         complete = list.size === data.jobs.length && !data.next && !data.paging;
         break;
       case 'smartrecruiters':
         for (const item of data.content) {
-          add(item.id, item.name, '', item.releasedDate);
+          add(item.id, item.name, '', item.releasedDate, { countries: [item.location?.country] });
         }
         complete = data.offset === 0 && data.totalFound === list.size;
         break;
@@ -157,6 +168,8 @@ const FreshJobs = (() => {
     const changed = live && (!!job.title && canonical(title) !== canonical(job.title) ||
       !!job.location && canonical(location) !== canonical(job.location));
     const freshness = { ...posted, live, closed, changed, checkedAt: snapshot?.at, key: ref ? `${ref.key}/${ref.id}` : job.id };
+    if (current?.countries) freshness.countries = current.countries.map(text).filter(Boolean);
+    if (current?.otherLocations) freshness.otherLocations = current.otherLocations.map(text).filter(Boolean);
     return { ...job, title, location, freshness, ...(changed ? { locCount: 1, pay: null } : {}) };
   }
   function batch(rows, force = false) {
