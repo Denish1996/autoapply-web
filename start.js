@@ -1,43 +1,106 @@
-// The dashboard itself needs only static files and browser storage.
-async function boot() {
-  const person = await Desk.first();
+// Login protects the profile picker; the queue still runs only in this browser.
+let boundAccount;
+let leaveDesk;
+let dashboardReady = false;
+async function syncProfile(id) {
+  if (!Desk.permitted() || !S.user) return;
+  try {
+    const account = S.account.id;
+    const selected = Desk.current();
+    if (selected !== S.userId) {
+      DeviceQueue.cancel();
+      const person = await Desk.get(selected);
+      if (account !== S.account?.id || !Desk.permitted()) return;
+      if (!person) return location.reload();
+      showPerson(person);
+      return;
+    }
+    if (id !== S.userId) { await listPeople(); return; }
+    const updated = await Desk.get(id);
+    if (account !== S.account?.id || !Desk.permitted() || id !== S.userId) return;
+    if (!updated) return location.reload();
+    if (updated.revision <= S.user.revision) return;
+    updateState(updated);
+    DeviceQueue.sync(updated);
+  } catch { DeviceQueue.cancel(); }
+}
+function lockDashboard(clear) {
+  DeviceQueue.detach();
+  Desk.close(clear);
+  leaveDesk?.();
+  leaveDesk = null;
+  dashboardReady = false;
+  CareerIndex.cancel(true);
+  S.account = S.user = S.userId = S.drawer = S.feed = S.feedData = S.filter = null;
+  $('#dashboard').hidden = true;
+  $('#signin').hidden = false;
+  closeDrawer();
+  closeMenu();
+  for (const selector of ['#main','#nav','#userSel','#modal','#toasts','#menuHead','#menuNav','#acct','#device-panel']) {
+    $(selector).replaceChildren();
+  }
+  $('#avatar').textContent = '?';
+  $('#device-panel').hidden = true;
+  document.body.classList.remove('has-progress');
+  document.title = 'Sign in · AutoApply';
+}
+async function openDashboard(account, active) {
+  if (boundAccount && boundAccount !== account.id) {
+    lockDashboard(false);
+    location.reload();
+    return;
+  }
+  if (dashboardReady && S.account?.id === account.id) {
+    const changedRole = account.role !== S.account.role;
+    S.account = account;
+    if (changedRole && S.tab === 'family' && account.role !== 'admin') visit('jobs');
+    else renderMenu();
+    return;
+  }
+  boundAccount = account.id;
+  Desk.bind(account.id);
+  const allowed = () => active() && Desk.permitted();
+  let warning = false;
+  let restored = 0;
+  async function restore() {
+    if (!allowed()) return;
+    if (!store.get(Desk.pref('restored-browser'))) {
+      try {
+        await DeviceData.restoreDevice(account.email,allowed);
+        if (allowed()) store.set(Desk.pref('restored-browser'),'yes');
+      } catch { warning = true; }
+    }
+    if (allowed() && !store.get(Desk.pref('restored-backups'))) {
+      try {
+        restored = await DeviceData.restoreBackups(allowed);
+        if (allowed()) store.set(Desk.pref('restored-backups'),'yes');
+      } catch { warning = true; }
+    }
+  }
+  if (navigator.locks?.request) await navigator.locks.request(`autoapply:restore:${account.id}`,restore);
+  else await restore();
+  if (!allowed()) return;
+  const person = await Desk.first(account.email);
+  if (!allowed()) return;
+  S.account = account;
+  leaveDesk?.();
+  leaveDesk = Desk.listen(syncProfile);
+  dashboardReady = true;
   showPerson(person);
+  $('#signin').hidden = true;
+  $('#signin').replaceChildren();
+  $('#dashboard').hidden = false;
   if (location.hash === '#queue') {
     history.replaceState(null,'',location.pathname);
     visit('queue');
   }
-  Desk.listen(async id => {
-    try {
-      if (Desk.current() !== S.userId) {
-        DeviceQueue.cancel();
-        const person = await Desk.get(Desk.current());
-        if (!person) return location.reload();
-        showPerson(person);
-        return;
-      }
-      if (id !== S.userId) return;
-      const updated = await Desk.get(id);
-      if (!updated) return location.reload();
-      if (id !== S.userId || updated.revision <= S.user.revision) return;
-      updateState(updated);
-      DeviceQueue.sync(updated);
-    } catch { DeviceQueue.cancel(); }
-  });
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./offline-shell.js',{scope:'./',updateViaCache:'none'}).catch(()=>{});
-    navigator.serviceWorker.addEventListener('message',event=>{
-      if (event.data === 'open-queue') visit('queue');
-    });
-  }
-  if (person.id === 'primary' && !person.jobs.length && !person.profile.firstName &&
-      store.get('aa.user') && !store.get('aa.v2.previous-notice')) {
-    store.set('aa.v2.previous-notice','seen');
-    const yes = await modal({title:'Your dashboard now runs on this device',
-      body:'An older account was used in this browser. If you have a saved backup, import your profile and queue under Device data. Otherwise you can start fresh without signing in.',
-      ok:'Device data',cancel:'Not now'});
-    if (yes) visit('device');
-  }
+  if (warning) toast('Some older profiles could not be loaded. Try “Check for saved profiles” under Device data.');
+  else if (restored > 1) toast('Your saved profiles are available under Applying as.');
 }
-boot().catch(()=>{
-  $('#main').innerHTML = `<section class="card"><h1>Device storage unavailable</h1><p>Allow site storage and reload this page in a regular browser window. Your queue cannot run without saving its progress.</p><a href="./">Reload AutoApply</a></section>`;
-});
+Account.start(openDashboard,lockDashboard);
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./offline-shell.js',{scope:'./',updateViaCache:'none'}).catch(()=>{});
+  navigator.serviceWorker.addEventListener('message',event=>{
+    if (event.data === 'open-queue' && S.account) visit('queue');
+  });
+}

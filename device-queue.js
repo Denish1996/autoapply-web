@@ -47,6 +47,11 @@ const DeviceQueue = (() => {
     retryMs = 3000;
     wake();
   }
+  function detach() {
+    cancel();
+    owner = null;
+    cancelled = true;
+  }
   async function stop() {
     // Stop is different from going offline. It survives a reload and an online event.
     cancelled = true;
@@ -324,6 +329,6 @@ const DeviceQueue = (() => {
   window.addEventListener('online',()=>wake());
   window.addEventListener('pageshow',()=>wake());
   window.addEventListener('storage',() => { if (owner !== Desk.current()) cancel(); });
-  return {work,waiting,usable,jobsFor,sentToday,attach,stop,resume,sync,enqueue,add,edit,approve,
+  return {work,waiting,usable,jobsFor,sentToday,attach,detach,stop,resume,sync,enqueue,add,edit,approve,
     invalidate,counts,recover,cancel,wake};
 })();

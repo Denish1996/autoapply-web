@@ -145,3 +145,16 @@ body.has-progress main {padding-bottom:202px}
  .queue-progress strong {font-size:13px}
 }
 @media(prefers-reduced-motion:reduce){.run-dot {animation:none} .queue-progress progress::-webkit-progress-value {transition:none}}
+
+/* A shared browser must never render the last user's dashboard before sign-in. */
+#dashboard[hidden], #signin[hidden] { display:none !important; }
+.auth-shell { min-height:100dvh; padding:30px 16px; display:grid; place-items:center; }
+.auth-card { width:min(420px,100%); padding:clamp(20px,5vw,32px); }
+.auth-brand { display:flex; align-items:center; gap:8px; color:var(--accent); font-weight:700; margin-bottom:16px; }
+.auth-card h1 { margin:0 0 4px; font-size:24px; line-height:1.3; }
+.auth-card form { display:grid; gap:14px; margin-top:18px; }
+.auth-card form .btn { justify-content:center; min-height:42px; }
+.auth-card #authStatus { margin:0; overflow-wrap:anywhere; }
+.auth-card #authStatus:empty { display:none; }
+.auth-error { color:var(--bad); }
+.auth-link { color:var(--accent); font:inherit; background:none; border:none; cursor:pointer; padding:12px 0 2px; text-decoration:underline; }

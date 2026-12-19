@@ -80,7 +80,7 @@ document.addEventListener("click", (e) => { if (!e.target.closest("details.fchip
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") document.querySelectorAll("details.fchip[open]").forEach((d) => { d.open = false; }); });
 const logoFor = (name = "?") => { let h = 0; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360; const ini = name.replace(/[^A-Za-z0-9 ]/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?"; return `<div class="clogo" style="background:hsl(${h} 55% 45%)" title="${esc(name)}">${esc(ini)}</div>`; };
 
-const S = {user:null,userId:null,tab:'jobs',feed:null,drawer:null};
+const S = {account:null,user:null,userId:null,tab:'jobs',feed:null,drawer:null};
 const tabs = [
   ['jobs', ICON.jobs, 'Jobs'], ['queue',ICON.queue,'Queue'], ['applications',ICON.applications,'Applications'],
   ['questions',ICON.questions,'For you'], ['resumes',ICON.resumes,'Résumés'], ['profile',ICON.profile,'Profile']
@@ -102,12 +102,16 @@ function closeDrawer() {
 }
 function renderMenu() {
   if (!S.user) return;
-  $('#menuHead').innerHTML = `<b>${esc(fullName(S.user))}</b><small>${esc(S.user.profile.email || 'On this device')}</small>`;
-  $('#menuNav').innerHTML = menuTabs.map(([id,ic,name]) => `<button class="mitem ${S.tab === id ? 'on' : ''}" data-tab="${id}"><span class="mic">${ic}</span>${name}</button>`).join('');
-  $('#acct').innerHTML = `<small>Saved in this browser only</small>`;
+  const admin = S.account?.role === 'admin';
+  $('#menuHead').innerHTML = `<b>${esc(fullName(S.user))}${admin ? ' <span class="chip matched">Admin</span>' : ''}</b><small>${esc(S.account?.email || '')}</small>`;
+  const links = admin ? [...menuTabs,['family',ICON.profile,'Family & access']] : menuTabs;
+  $('#menuNav').innerHTML = links.map(([id,ic,name]) => `<button class="mitem ${S.tab === id ? 'on' : ''}" data-tab="${id}"><span class="mic">${ic}</span>${name}</button>`).join('');
+  $('#acct').innerHTML = `<button class="btn sm" data-do="signOut">Sign out</button>`;
 }
 async function listPeople() {
+  const account = S.account;
   const people = await Desk.list();
+  if (!account || account.id !== S.account?.id || !Desk.permitted()) return;
   $('#userSel').innerHTML = people.map(person => `<option value="${esc(person.id)}" ${person.id === S.userId ? 'selected' : ''}>${esc(fullName(person))}</option>`).join('');
   if (S.user) $('#avatar').textContent = initials(S.user.profile);
 }
@@ -129,11 +133,11 @@ function render() {
   paintProgress();
 }
 function visit(tab) {
-  if (!VIEWS[tab]) return;
+  if (!S.account || !VIEWS[tab] || tab === 'family' && S.account.role !== 'admin') return;
   closeMenu();
   closeDrawer();
   S.tab = tab;
-  store.set(`aa.v2.tab.${S.userId}`,tab);
+  store.set(Desk.pref(`tab.${S.userId}`),tab);
   render();
   window.scrollTo(0,0);
 }
@@ -147,14 +151,14 @@ function showPerson(person) {
   S.user = person;
   S.drawer = S.feed = S.feedData = S.filter = null;
   S.dismissed = false;
-  const prior = store.get(`aa.v2.tab.${person.id}`);
-  S.tab = VIEWS[prior] ? prior : 'jobs';
+  const prior = store.get(Desk.pref(`tab.${person.id}`));
+  S.tab = VIEWS[prior] && (prior !== 'family' || S.account?.role === 'admin') ? prior : 'jobs';
   DeviceQueue.attach(person.id);
   listPeople().catch(fail);
   render();
 }
 function updateState(person) {
-  if (person.id !== S.userId || person.erased || person.revision <= S.user.revision) return;
+  if (!S.user || !Desk.permitted() || person.id !== S.userId || person.erased || person.revision <= S.user.revision) return;
   const previous = S.user;
   S.user = person;
   if (previous.settingsRevision !== person.settingsRevision) listPeople().catch(fail);
@@ -204,7 +208,7 @@ function download(blob, name) {
 }
 function notify(title, body) {
   toast(`${title} · ${body}`);
-  if (store.get('aa.v2.alerts') !== 'on' || !('Notification' in window) || Notification.permission !== 'granted') return;
+  if (store.get(Desk.pref('alerts')) !== 'on' || !('Notification' in window) || Notification.permission !== 'granted') return;
   const options = {tag:'autoapply-device',body};
   const native = () => {
     try {
@@ -225,12 +229,12 @@ window.addEventListener('queue:paint',()=>{
 });
 actions.alerts = async () => {
   if (!('Notification' in window)) return toast('This browser supports in-page updates only.');
-  if (store.get('aa.v2.alerts') === 'on' && Notification.permission === 'granted') {
-    store.set('aa.v2.alerts','off');
+  if (store.get(Desk.pref('alerts')) === 'on' && Notification.permission === 'granted') {
+    store.set(Desk.pref('alerts'),'off');
     toast('Only in-page notifications are on.');
   } else {
     const ok = await Notification.requestPermission() === 'granted';
-    store.set('aa.v2.alerts',ok ? 'on' : 'off');
+    store.set(Desk.pref('alerts'),ok ? 'on' : 'off');
     toast(ok ? 'Device alerts enabled.' : 'In-page updates will still appear.');
   }
   if (S.tab === 'queue') render();

@@ -1,9 +1,9 @@
 // Cache only this release's public shell for reopening offline. Never cache
 // profiles, tokens, queries, third-party responses or submissions. No work here.
-const cacheName = 'autoapply-ui-v2-1';
+const cacheName = 'autoapply-ui-v3-1';
 const shell = [
   "./index.html",
-  "./device.css",
+  "./device.css?accounts=1",
   "./career-index-v1.js?device=2",
   "./job-search-v1.js",
   "./vendor/column-reader-v1.js",
@@ -12,17 +12,20 @@ const shell = [
   "./job-search-v1.js?device=2",
   "./search-catalog-v1.js?device=2",
   "./fresh-jobs-v1.js?device=2",
-  "./local-store.js",
+  "./local-store.js?accounts=1",
   "./application-kit.js",
-  "./device-queue.js",
-  "./dashboard.js",
-  "./jobs.js",
-  "./tracker.js",
+  "./device-queue.js?accounts=1",
+  "./dashboard.js?accounts=1",
+  "./jobs.js?accounts=1",
+  "./tracker.js?accounts=1",
   "./vendor/jszip.min.js",
   "./profile-reader.js",
   "./profiles.js",
-  "./device-data.js",
-  "./start.js"
+  "./device-data.js?accounts=1",
+  "./config.json",
+  "./vendor/supabase.min.js",
+  "./accounts.js",
+  "./start.js?accounts=1"
 ];
 const local = path => new URL(path,self.registration.scope).href;
 const known = new Set(shell.map(local));

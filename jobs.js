@@ -76,8 +76,8 @@ function addJobDialog(initial='') {
 }
 actions.add = () => addJobDialog();
 const FEED_DEFAULT = { query: "", country: "", countryMode: "", where: "", view: "all", days: 0, verified: false, titleOnly: false, loc: [], workplace: "", companies: [], exclude: [], min: 0, sort: "newest", maxexp: 0, visa: false, noclear: false, emp: [], pay: 0, degree: "", autoOnly: false, descriptions: false };
-function loadFeed() { try { return { ...FEED_DEFAULT, ...JSON.parse(store.get(`aa.v2.feed.${S.userId}`) || "{}") }; } catch { return { ...FEED_DEFAULT }; } }
-function saveFeed() { store.set(`aa.v2.feed.${S.userId}`, JSON.stringify(S.feed)); }
+function loadFeed() { try { return { ...FEED_DEFAULT, ...JSON.parse(store.get(Desk.pref(`feed.${S.userId}`)) || "{}") }; } catch { return { ...FEED_DEFAULT }; } }
+function saveFeed() { store.set(Desk.pref(`feed.${S.userId}`), JSON.stringify(S.feed)); }
 const EMP = [["fulltime", "Full-time"], ["contract", "Contract"], ["parttime", "Part-time"], ["internship", "Internship"]];
 // filter row: [id, kind, label(f)] — "multi" menus apply each tick at once and stay open; "one" menus close on pick
 const FILTERS = [

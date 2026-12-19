@@ -1,16 +1,37 @@
 // The site owns no application server. IndexedDB is the source of truth, including
 // across tabs. Files are separate so a progress update never copies a résumé.
 const Desk = (() => {
-  const name = 'AutoApply.web.v2';
-  const selected = 'aa.v2.person';
+  const accountKey = 'aa.signed-in-account';
+  let uid;
   let opening;
-  const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(name) : null;
+  let channel;
+  let enabled = false;
+  const name = () => `AutoApply.account.v1.${uid}`;
+  const pref = key => `aa.account.${uid}.${key}`;
+  function bind(id) {
+    if (!/^[a-f0-9-]{36}$/i.test(id) || uid && id !== uid) throw new Error('Sign in again to change accounts.');
+    uid = id;
+    localStorage.setItem(accountKey,id);
+    enabled = true;
+    if (!channel && typeof BroadcastChannel === 'function') channel = new BroadcastChannel(name());
+  }
+  function permitted() {
+    return enabled && localStorage.getItem(accountKey) === uid;
+  }
+  function close(clear = false) {
+    enabled = false;
+    if (clear && localStorage.getItem(accountKey) === uid) localStorage.removeItem(accountKey);
+  }
+  function requireAccount() {
+    if (!permitted()) throw new Error('Sign in again to access device data.');
+  }
   const key = () => crypto.randomUUID();
   const fileKey = (owner, id) => [owner, id];
 
   function open() {
+    requireAccount();
     if (!opening) opening = new Promise((resolve, reject) => {
-      const request = indexedDB.open(name, 1);
+      const request = indexedDB.open(name(), 1);
       request.onupgradeneeded = () => {
         const db = request.result;
         db.createObjectStore('people', {keyPath:'id'});
@@ -26,6 +47,7 @@ const Desk = (() => {
   }
   async function read(store, get) {
     const db = await open();
+    requireAccount();
     return new Promise((resolve, reject) => {
       const request = get(db.transaction(store).objectStore(store));
       request.onsuccess = () => resolve(request.result);
@@ -46,6 +68,7 @@ const Desk = (() => {
   // In particular, never start a POST until the 'sending' marker is durable.
   async function change(id, update, {create=false, erase=false, blobs=false}={}) {
     const db = await open();
+    requireAccount();
     const scopes = blobs || erase ? ['people','files'] : ['people'];
     const result = await new Promise((resolve, reject) => {
       const tx = db.transaction(scopes,'readwrite',{durability:'strict'});
@@ -55,6 +78,7 @@ const Desk = (() => {
       let error;
       request.onsuccess = () => {
         try {
+          requireAccount();
           const person = request.result || (create && blank(id));
           if (!person) throw new Error('This device profile no longer exists. Reload the page.');
           const storage = {
@@ -81,31 +105,60 @@ const Desk = (() => {
       tx.onabort = () => reject(error || tx.error || new Error('Could not save changes on this device.'));
       tx.oncomplete = () => resolve(saved);
     });
-    if (result) {
+    if (result && permitted()) {
       channel?.postMessage({id, revision:result.revision});
       window.dispatchEvent(new CustomEvent('desk:change',{detail:result}));
     }
     return result;
   }
   function current() {
-    try { return localStorage.getItem(selected); }
+    try { return permitted() ? localStorage.getItem(pref('person')) : null; }
     catch { return null; }
   }
   function select(id) {
-    localStorage.setItem(selected,id);
+    requireAccount();
+    localStorage.setItem(pref('person'),id);
   }
-  async function first() {
+  async function first(email) {
     const id = current();
     const all = await list();
-    const person = all.find(p => p.id === id) || all[0] || await change('primary',()=>{}, {create:true});
+    const person = all.find(p => p.id === id) || all.find(p => p.profile.email?.toLowerCase() === email.toLowerCase()) ||
+      all[0] || await change('primary',p => { if (!p.revision) p.profile.email = email; }, {create:true});
     select(person.id);
     return person;
   }
   function listen(callback) {
-    channel?.addEventListener('message',event => callback(event.data.id));
-    window.addEventListener('storage',event => {
-      if (event.key === selected) callback(event.newValue);
-    });
+    const message = event => { if (permitted()) callback(event.data.id); };
+    const storage = event => { if (event.key === pref('person') && permitted()) callback(event.newValue); };
+    channel?.addEventListener('message',message);
+    window.addEventListener('storage',storage);
+    return () => {
+      channel?.removeEventListener('message',message);
+      window.removeEventListener('storage',storage);
+    };
   }
-  return {blank, change, first, get, file, key, list, current, select, listen};
+  // The intermediate release's unscoped store is not shown to signed-in users.
+  // Copy only records matching this confirmed login email, leaving originals intact.
+  async function priorDevice(email) {
+    const legacy = await new Promise((resolve,reject) => {
+      const request = indexedDB.open('AutoApply.web.v2');
+      request.onupgradeneeded = () => request.transaction.abort();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => request.error?.name === 'AbortError' ? resolve(null) : reject(request.error);
+    });
+    if (!legacy) return [];
+    const query = (name, get) => new Promise((resolve,reject) => {
+      const request = get(legacy.transaction(name).objectStore(name));
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      const people = await query('people',store => store.getAll());
+      const matches = people.filter(person => person.profile?.email?.trim().toLowerCase() === email.trim().toLowerCase());
+      return await Promise.all(matches.map(async person => ({person, files:await Promise.all(person.resumes.map(async resume => ({
+        resume, blob:await query('files',store => store.get(fileKey(person.id,resume.id)))
+      })))})));
+    } finally { legacy.close(); }
+  }
+  return {bind, close, permitted, accountKey, pref, blank, change, first, get, file, key, list, current, select, listen, priorDevice};
 })();

@@ -671,16 +671,17 @@ input:focus, select:focus, textarea:focus { outline: 2px solid color-mix(in srgb
 .feedmain #linkrow .total-jobs { white-space:nowrap; }
 #saveKeyword:not([hidden]) { color:var(--accent); }
 </style>
-<link rel="stylesheet" href="./device.css">
+<link rel="stylesheet" href="./device.css?accounts=1">
 </head>
 <body>
-<div class="app">
+<main id="signin" class="auth-shell"><p role="status">Loading AutoApply…</p></main>
+<div class="app" id="dashboard" hidden>
   <aside>
     <div class="brand"><div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#24459c"/><path d="M9.5 6.5h9.25L23.5 11.25V25.5h-14z" fill="#fff"/><path d="M18.75 6.5v4.75h4.75z" fill="#b9c6ea"/><path d="m12.6 18.2 2.7 2.7 5.2-5.4" fill="none" stroke="#24459c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></div>AutoApply</div>
     <div class="me"><button class="avatar" id="avatar" data-menu aria-label="Profile and settings" title="Profile and settings">?</button><div style="min-width:0;flex:1"><small>Applying as</small><select id="userSel" title="Switch person"></select></div></div>
     <nav id="nav"></nav>
     <div class="side-foot">
-      <small class="muted">Saved in this browser</small>
+      <small class="muted">Applications run in this browser</small>
       <button class="btn sm" data-tab="preferences">Job preferences</button>
       <button class="btn sm" data-tab="device">Manage device data</button>
     </div>
@@ -704,16 +705,18 @@ input:focus, select:focus, textarea:focus { outline: 2px solid color-mix(in srgb
 <script src="./job-search-v1.js?device=2"></script>
 <script src="./search-catalog-v1.js?device=2"></script>
 <script src="./fresh-jobs-v1.js?device=2"></script>
-<script src="./local-store.js"></script>
+<script src="./local-store.js?accounts=1"></script>
 <script src="./application-kit.js"></script>
-<script src="./device-queue.js"></script>
-<script src="./dashboard.js"></script>
-<script src="./jobs.js"></script>
-<script src="./tracker.js"></script>
+<script src="./device-queue.js?accounts=1"></script>
+<script src="./dashboard.js?accounts=1"></script>
+<script src="./jobs.js?accounts=1"></script>
+<script src="./tracker.js?accounts=1"></script>
 <script src="./vendor/jszip.min.js"></script>
 <script src="./profile-reader.js"></script>
 <script src="./profiles.js"></script>
-<script src="./device-data.js"></script>
-<script src="./start.js"></script>
+<script src="./device-data.js?accounts=1"></script>
+<script src="./vendor/supabase.min.js"></script>
+<script src="./accounts.js"></script>
+<script src="./start.js?accounts=1"></script>
 </body>
 </html>

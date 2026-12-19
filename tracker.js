@@ -44,7 +44,7 @@ const quickMail = () => {
 const verifyHint = 'Request a fresh code or link on the employer’s site only when your inbox is open. Use the newest email there. If it expires or you went offline, choose Resend on that site. Never paste a code here.';
 function setTracker(tab,v) {
   const title = {queue:'Queue',questions:'For you',mail:'Verification email',applications:'Applications'}[tab];
-  const active = 'Notification' in window && Notification.permission === 'granted' && store.get('aa.v2.alerts') === 'on';
+  const active = 'Notification' in window && Notification.permission === 'granted' && store.get(Desk.pref('alerts')) === 'on';
   const info = {
     queue:'Jobs prepare one at a time while AutoApply is open and visible. Leave the page or go offline to pause. Return in this browser to resume.',
     questions:'Continue the jobs that need you. Other jobs keep moving while this tab is visible.',

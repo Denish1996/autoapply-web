@@ -1,4 +1,4 @@
-// Import is opt-in. No requests to a previous account on boot or in the queue.
+// Existing backups are restored only under the signed-in account’s access policy.
 // Imports never carry approvals, one-time codes, API credentials or a sending state.
 const DeviceData = (() => {
   const limit = (value,max) => typeof value === 'string' ? value.trim().slice(0,max) : '';
@@ -72,7 +72,7 @@ const DeviceData = (() => {
     const next = fromRecord(raw);
     const owner = S.userId;
     const confirmed = await modal({title:'Import as a new device profile?',
-      body:`<p><b>${esc(fullName(next))}</b> · ${next.jobs.length} tracked jobs. Other profiles are unchanged. Anyone using this browser can view the copy.</p>
+      body:`<p><b>${esc(fullName(next))}</b> · ${next.jobs.length} tracked jobs. This copy will belong to your signed-in account on this device. Other profiles are unchanged.</p>
         <p>The queue can prepare saved jobs after import. Nothing will be submitted. Add your résumé file again in Résumés.</p>`,ok:'Import profile'});
     if (!confirmed || owner !== S.userId) return;
     const imported = await Desk.change(next.id,p=>{ Object.assign(p,next); },{create:true});
@@ -80,59 +80,64 @@ const DeviceData = (() => {
     visit(next.jobs.length ? 'queue':'profile');
     toast('Imported on this device. Remember to add your résumé.');
   }
-  // Read only the legacy mirror visible to the account under its existing RLS
-  // policy. The login is used in memory for this import, never in a worker.
-  async function snapshot(email,password) {
-    const settings = await fetch('./config.json',{cache:'no-store',credentials:'omit',redirect:'error'}).then(r=>r.json());
-    const cfg = settings.supabase;
-    if (cfg?.url !== 'https://jdutqshpzradjktoiwfh.supabase.co') throw new Error('The previous account service is not configured.');
-    const options = {credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer'};
-    const response = await fetch(`${cfg.url}/auth/v1/token?grant_type=password`,{
-      ...options,method:'POST',headers:{apikey:cfg.anonKey,'content-type':'application/json'},
-      signal:AbortSignal.timeout(16000),body:JSON.stringify({email,password})
-    });
-    if (!response.ok) throw new Error('Sign-in failed. Use the email and password for your previous backup.');
-    const {access_token} = await response.json();
-    if (!access_token) throw new Error('No authorized backup session.');
-    const fields = 'select=workspace,key,data,updated_at&key=in.(summary,feed:saved,jobs:applications)';
-    const records = await fetch(`${cfg.url}/rest/v1/autoapply_mirror?${fields}`,{
-      ...options,headers:{apikey:cfg.anonKey,authorization:`Bearer ${access_token}`},signal:AbortSignal.timeout(20000)
-    });
-    if (!records.ok) throw new Error('Couldn’t load your saved profile. Your device data is unchanged.');
-    const groups = new Map();
-    for (const row of await records.json()) {
-      if (!groups.has(row.workspace)) groups.set(row.workspace,new Map());
-      groups.get(row.workspace).set(row.key,row);
+  function groups(rows) {
+    const byWorkspace = new Map();
+    for (const row of rows) {
+      if (typeof row.workspace !== 'string' || !row.workspace || row.workspace.length > 160) continue;
+      if (!byWorkspace.has(row.workspace)) byWorkspace.set(row.workspace,new Map());
+      byWorkspace.get(row.workspace).set(row.key,row);
     }
-    const copies = [];
-    for (const group of groups.values()) {
+    return byWorkspace;
+  }
+  async function restoreBackups(allowed) {
+    const rows = await Account.copies();
+    let added = 0;
+    for (const [workspace,group] of groups(rows)) {
+      if (!allowed()) break;
       const summary = group.get('summary');
       if (!summary?.data?.profile) continue;
-      const applications = group.get('jobs:applications')?.data || [];
-      const saved = group.get('feed:saved')?.data?.rows || [];
-      const jobs = [...applications,...saved];
-      copies.push({...summary.data,jobs,when:displayDate(summary.updated_at)});
+      const applications = group.get('jobs:applications')?.data;
+      const saved = group.get('feed:saved')?.data?.rows;
+      const jobs = [...(Array.isArray(applications) ? applications : []), ...(Array.isArray(saved) ? saved : [])];
+      const next = fromRecord({...summary.data,jobs});
+      const id = `backup:${workspace}`;
+      const created = await Desk.change(id,p => {
+        if (!allowed() || p.revision) return false;
+        Object.assign(p,next,{id,source:'backup',stopped:!!next.batch.length});
+      },{create:true});
+      if (created) added++;
     }
-    return copies;
+    return added;
   }
-  return {offer,backup,fromRecord,snapshot};
+  async function restoreDevice(email, allowed) {
+    const profiles = await Desk.priorDevice(email);
+    for (const {person,files} of profiles) {
+      if (!allowed()) return;
+      const next = fromRecord(person);
+      next.resumes = files.filter(({blob})=>blob && blob.size > 0 && blob.size <= 20*1024*1024).map(item=>item.resume);
+      const id = `prior:${person.id}`;
+      await Desk.change(id,(p,storage) => {
+        if (!allowed() || p.revision) return false;
+        Object.assign(p,next,{id,source:'browser',stopped:!!person.stopped});
+        for (const {resume,blob} of files) {
+          if (next.resumes.some(r=>r.id === resume.id)) storage.put(resume.id,blob);
+        }
+      },{create:true,blobs:true});
+    }
+  }
+  return {offer,backup,fromRecord,restoreBackups,restoreDevice};
 })();
 VIEWS.device = v => {
-  v.innerHTML = `<h1>Device data</h1><p class="sub">Your profiles and queue are stored in this browser. They don’t sync between devices. Use a private browser profile, not a shared or public computer. Clearing site data removes these records.</p>
+  v.innerHTML = `<h1>Device data</h1><p class="sub">Your device profiles and queue are kept separately for each sign-in in this browser. They don’t sync between devices. Use a private browser profile, not a shared or public computer. Clearing site data removes these records.</p>
     <section class="card"><h2>${esc(fullName(S.user))}</h2><p>${S.user.jobs.length} tracked jobs · ${S.user.resumes.length} résumés</p>
       <div class="row">${button('person','＋ Add another person')}${button('backup','Export data')}${button('deletePerson','Delete profile','danger')}</div>
       <p class="muted">Exports contain personal details, saved answers and job history in plain text. Keep them private. Résumé files are not included.</p>
       <label class="f"><span>Import an AutoApply device export</span><input type="file" id="restoreFile" accept="application/json,.json"></label>
     </section>
-    <section class="card"><h2>Import previous account</h2>
-      <p>If your previous account had a Supabase backup, you can copy its last saved profile, queue and tracker. This is optional and reads only your authorized backup. Stop any old scheduled runs separately.</p>
-      <details id="previousAccount"><summary>Sign in to import a backup</summary>
-      <form id="importOld"><div class="form">
-        <label class="f"><span>Previous account email</span><input type="email" id="oldEmail" autocomplete="username" required></label>
-        <label class="f"><span>Account password</span><input id="oldPassword" type="password" autocomplete="current-password" required></label></div>
-        <p class="muted">For your previous AutoApply account, not your email or employer password. Only sent to your existing Supabase sign-in service.</p>
-        <button class="btn primary" id="importStart">Find my backup</button><p id="importStatus" role="status"></p>
-      </form></details></section>
+    <section class="card"><h2>Previous profiles</h2>
+      <p>Restore any profiles and tracked jobs your account is allowed to see from the previous backup. Restoring adds missing copies without overwriting your device profiles or submitting any jobs.</p>
+      ${button('restorePrevious','Check for saved profiles')}
+      <p class="muted">A backup doesn’t include downloadable résumé files. Add those in Résumés. New edits and the application queue stay in this browser.</p></section>
     <section class="card"><h2>How applications work</h2><p>The queue checks listings and prepares your saved information on this device. On supported public Worklittle forms, review details and approve a direct submission. Other employers require you to finish on their website. Your profile isn’t shared with the job index.</p>
     ${tabButton('mail','Email verification')}${tabButton('queue','Open queue')}</section>`;
   $('#restoreFile').onchange = async event=>{
@@ -145,32 +150,26 @@ VIEWS.device = v => {
       if (v.isConnected) await DeviceData.offer(raw);
     } catch (error) { fail(error); }
   };
-  $('#importOld').onsubmit = async event => {
-    event.preventDefault();
-    const btn = $('#importStart');
-    const output = $('#importStatus');
-    const user = $('#oldEmail').value.trim();
-    const password = $('#oldPassword');
-    if (!navigator.onLine) return toast('Reconnect to import your backup.',true);
-    btn.disabled = true;
-    output.textContent = 'Looking for your authorized backup…';
-    try {
-      const request = DeviceData.snapshot(user,password.value);
-      password.value = '';
-      const copies = await request;
-      if (!output.isConnected) return;
-      output.textContent = copies.length ? 'Select the profile to import:' : 'No previous backup found for this account.';
-      for (const copy of copies) {
-        const choose = document.createElement('button');
-        choose.type = 'button';
-        choose.className = 'btn';
-        choose.textContent = `${fullName(copy)} · ${copy.when}`;
-        choose.onclick = ()=>DeviceData.offer(copy).catch(fail);
-        output.append(choose);
-      }
-    } catch (error) { output.textContent = error.message; }
-    finally { btn.disabled = false; }
-  };
+};
+actions.restorePrevious = async (id,trigger) => {
+  const account = S.account;
+  const allowed = () => Account.active(account.id) && Desk.permitted();
+  trigger.disabled = true;
+  try {
+    const count = await DeviceData.restoreBackups(allowed);
+    if (!allowed()) return;
+    await listPeople();
+    toast(count ? `Restored ${count} ${count === 1 ? 'profile' : 'profiles'}. Select one under Applying as.` : 'No additional saved profiles available to this account.');
+  } finally { trigger.disabled = false; }
+};
+VIEWS.family = v => {
+  if (S.account?.role !== 'admin') return;
+  v.innerHTML = `<div class="page-head"><h1>Family & access</h1></div>
+    <section class="card"><h2>Administrator</h2><p>${esc(S.account.email)}</p>
+      <p class="muted">People sign in with their own accounts. Only workspaces already shared with that account are available from the previous backup.</p>
+      <a class="btn primary" href="${Account.dashboard}" rel="noopener noreferrer" target="_blank">Manage or invite users in Supabase</a>
+      <p class="muted">Use your Supabase project login to manage accounts. It does not require bringing the old application server back online.</p>
+    </section>`;
 };
 actions.backup = async () => {
   const owner = S.userId;
@@ -189,7 +188,7 @@ actions.deletePerson = async () => {
   if (S.user.jobs.some(item=>item.state === 'sending')) throw new Error('Wait until the submission finishes.');
   DeviceQueue.cancel();
   await Desk.change(owner,null,{erase:true});
-  localStorage.removeItem(`aa.v2.feed.${owner}`);
-  localStorage.removeItem(`aa.v2.tab.${owner}`);
+  localStorage.removeItem(Desk.pref(`feed.${owner}`));
+  localStorage.removeItem(Desk.pref(`tab.${owner}`));
   location.reload();
 };
