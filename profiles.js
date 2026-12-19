@@ -3,7 +3,7 @@ const autocomplete = {firstName:'given-name',lastName:'family-name',email:'email
   'location.address':'street-address','location.postalCode':'postal-code',currentCompany:'organization',currentTitle:'organization-title'};
 const PROFILE_SECTIONS = [
   ["Personal details", "Fill once. Review before sharing with an employer.", [
-    ["firstName", "First name"], ["lastName", "Last name"], ["preferredName", "Preferred name"], ["email", "Email", "email", "Use an inbox you can check while applying"],
+    ["firstName", "First name"], ["lastName", "Last name"], ["preferredName", "Preferred name"], ["email", "Application email", "email", "Use an inbox you can check while applying"],
     ["phone", "Phone", "tel"], ["pronouns", "Pronouns"]]],
   ["Location", "", [
     ["location.address", "Street address", "text", "Some employers require it"], ["location.city", "City"], ["location.state", "Province / state"],
@@ -55,14 +55,14 @@ async function editSettings(callback, blobs=false, revision=S.user.settingsRevis
 VIEWS.profile = v => {
   const person = S.user;
   const revision = person.settingsRevision;
-  v.innerHTML = `<div class="page-head"><h1>Profile</h1><div class="row">${tabButton('preferences','Job preferences')}${tabButton('device','Device data')}</div></div>
+  v.innerHTML = `<div class="page-head"><h1>Profile</h1><div class="row">${tabButton('setup','Application setup','primary')}${tabButton('preferences','Job preferences')}${tabButton('device','Device data')}</div></div>
     <p class="sub">Saved only in this browser. Use a private device. Never add account passwords, verification codes or government ID numbers.</p>
     <form id="profileEdit">
     ${PROFILE_SECTIONS.map(([title,description,fields])=>`<section class="card"><h2>${esc(title)}</h2>
       ${description ? `<p class="muted">${esc(description)}</p>` : ''}
       <div class="form">${fields.map(field=>inputFor(field)).join('')}</div></section>`).join('')}
     <section class="card"><div class="row"><h2>Saved answers</h2><span class="spacer"></span><button class="btn sm" id="addAnswer" type="button">＋ Add answer</button></div>
-    <p class="muted">Reusable responses appear beside the same questions when an employer publishes them. They’re never submitted automatically.</p>
+    <p class="muted">Reusable responses appear beside matching questions. On a supported direct form, you review each answer before sending.</p>
     <div id="answerList">${person.answers.map(answerRow).join('')}</div></section>
     <div class="row save-actions"><button class="btn primary" type="submit">Save profile</button>${tabButton('resumes','Read a résumé instead')}</div>
     </form>`;
@@ -73,7 +73,7 @@ VIEWS.profile = v => {
   $('#answerList').onclick = event=>event.target.closest('[data-remove-answer]')?.closest('.saved-answer')?.remove();
   $('#profileEdit').onsubmit = async event => {
     event.preventDefault();
-    const profile = collect(v,{});
+    const profile = collect(v,person.profile);
     const answers = Array.from(v.querySelectorAll('.saved-answer'),row=>({
       question:$('[data-question]',row).value.trim(), answer:$('[data-answer]',row).value.trim()
     })).filter(entry=>entry.question || entry.answer);
@@ -135,6 +135,7 @@ VIEWS.resumes = v => {
       <button type="submit" class="btn primary" disabled id="saveResume">Save résumé</button>
     </form>`;
   let file;
+  let fileSkills = [];
   let sequence = 0;
   const field = $('#resumeFile');
   const save = $('#saveResume');
@@ -143,6 +144,7 @@ VIEWS.resumes = v => {
   field.onchange = async () => {
     const seq = ++sequence;
     file = field.files[0];
+    fileSkills = [];
     save.disabled = true;
     report.textContent = '';
     suggestions.replaceChildren();
@@ -157,6 +159,7 @@ VIEWS.resumes = v => {
         result.found.length ? 'No empty profile fields to fill.' : 'No readable details found. You can still save the file and edit your profile.';
       suggestions.innerHTML = gaps.map(def=>inputFor(def,result.profile)).join('');
       $('#resumeTargets').value = result.targetTitles.join(', ');
+      fileSkills = Array.isArray(result.profile.skills) ? result.profile.skills.slice(0,60) : [];
       save.disabled = false;
     } catch (error) { report.textContent = error.message; }
   };
@@ -164,7 +167,7 @@ VIEWS.resumes = v => {
     event.preventDefault();
     if (save.disabled || !file) return;
     save.disabled = true;
-    const item = {id:Desk.key(),name:file.name,size:file.size,targetTitles:csvWords($('#resumeTargets').value),isDefault:$('#primaryFile').checked};
+    const item = {id:Desk.key(),name:file.name,size:file.size,targetTitles:csvWords($('#resumeTargets').value),isDefault:$('#primaryFile').checked,skills:fileSkills};
     const profile = collect(suggestions,person.profile);
     const upload = file;
     try {

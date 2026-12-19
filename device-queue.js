@@ -1,7 +1,7 @@
 // Browser-only queue. No task messages, server fallbacks, alarms or background sync.
 const DeviceQueue = (() => {
   const work = new Set(['queued','preparing','approved','sending']);
-  const waiting = new Set(['ready','details','review','verify','check','opened']);
+  const waiting = new Set(['ready','details','review','verify','check','opened','signin']);
   const uncertain = 'The connection ended before a receipt arrived. Check with the employer. This job will not be sent again automatically.';
   const usable = () => navigator.onLine && document.visibilityState === 'visible';
   const jobsFor = person => person.jobs.filter(j => work.has(j.state) || waiting.has(j.state));

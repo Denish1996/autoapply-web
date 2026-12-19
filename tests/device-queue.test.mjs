@@ -17,9 +17,8 @@ const visibleJob = () => ({
   job:{ id:'mock-role', title:'Analyst', accepting_applicants:true,
     application_fields:[{kind:'builtin', id:'name', required:true}, {kind:'builtin', id:'email', required:true}] },
 });
-const kit = fetch => runInNewContext(load('application-kit.js') + '\nApplicationKit', {
-  URL, fetch, AbortSignal, Date,
-});
+const kit = fetch => runInNewContext(['country-index-v1.js','job-countries-v1.js','job-search-v1.js',
+  'application-materials.js','application-kit.js'].map(load).join('\n') + '\nApplicationKit', {URL,fetch,AbortSignal,Date});
 
 test('links restrict direct submission to a documented public employer route', () => {
   const api = kit();
@@ -41,7 +40,9 @@ test('gated, changed and incompatible employer forms do not acquire a send spec'
   assert.equal(api.assess(valid,ref,{...person,profile:{}},item).state, 'details');
   for (const flag of ['requires_login','requires_consent','captcha_required','email_verification_required']) {
     const gated = {...valid,features:{[flag]:true}};
-    assert.equal(api.assess(gated,ref,person,item).state, 'ready');
+    const result = api.assess(gated,ref,person,item);
+    assert.equal(result.state, flag === 'requires_login' ? 'signin' : 'ready');
+    assert.equal(result.spec, undefined);
   }
   valid.job.application_fields.push({kind:'custom',id:'how-did-you-hear'});
   assert.equal(api.assess(valid,ref,person,item).spec, undefined);
@@ -90,4 +91,58 @@ test('interrupted preparation can resume but an interrupted send cannot', () => 
   assert.equal(profile.jobs[2].receipt, 'r');
   assert.equal(profile.jobs[3].verifyAt, 123);
   assert.equal(queue.recover(profile), false);
+});
+
+
+test('saved text answers are scoped to the approved form and included in the payload without credentials', async () => {
+  const api = kit();
+  const listing = visibleJob();
+  listing.job.location_country = 'CA';
+  listing.job.application_fields.push({kind:'custom',id:'q_auth',type:'short_text',label:'Are you legally authorized to work in Canada?',required:true});
+  const applicant = {...person,profile:{...person.profile,password:'not-for-employers',screening:{countryCode:'CA',authorized:'yes'}}};
+  const item = {url:endpoint,company:'Mock Employer'};
+  const {spec} = api.assess(listing,ref,applicant,item);
+  assert.equal(spec.answers[0].answer,'Yes');
+  const body = JSON.parse(await api.payload(applicant,{spec},new AbortController().signal));
+  assert.deepEqual(body.answers,{q_auth:'Yes'});
+  assert.equal('password' in body,false);
+  listing.job.application_fields[2].label = 'Are you legally authorized to work in the United States?';
+  assert.equal(api.assess(listing,ref,applicant,item).spec,undefined);
+  listing.job.application_fields[2].label = 'I attest that this application is accurate';
+  assert.equal(api.assess(listing,ref,applicant,item).spec,undefined);
+});
+
+test('drafts use the selected posting and overlapping applicant skills, not a previous employer', () => {
+  const api = kit();
+  const applicant = {...person,profile:{...person.profile,skills:['SQL','Figma','Java']},resumes:[]};
+  const bank = {url:'https://example.test/bank',title:'Data Analyst',company:'Sample Bank',
+    description:'&lt;p&gt;Build reporting dashboards with SQL for the lending team.&lt;/p&gt;'};
+  const design = {url:'https://example.test/design',title:'Product Designer',company:'Studio North',
+    description:'<p>Design customer onboarding prototypes in Figma.</p><script>SQL must not be included</script>'};
+  const first = api.letter(applicant,bank);
+  const second = api.letter(applicant,design);
+  assert.match(first,/Sample Bank hiring team/);
+  assert.match(first,/Build reporting dashboards with SQL/);
+  assert.doesNotMatch(first,/Studio North|Figma|Java/);
+  assert.match(second,/Studio North hiring team/);
+  assert.match(second,/onboarding prototypes in Figma/);
+  assert.doesNotMatch(second,/Sample Bank|SQL|Java|<script>/);
+  assert.match(api.letter(applicant,{url:'https://example.test/job',company:'example.test',title:'Job posting'}),/^Dear Hiring team,/);
+  assert.match(api.letter(applicant,{...design,descriptionOverride:'Build design systems in Figma.'}),/Build design systems in Figma/);
+  assert.equal(api.letter(applicant,{...design,letterOverride:'Reviewed draft for this one job.'}),'Reviewed draft for this one job.');
+});
+
+test('repeated work-eligibility answers require the correct country and matching meaning', () => {
+  const api = kit();
+  const applicant = {...person,profile:{...person.profile,screening:{countryCode:'CA',authorized:'yes',sponsorship:'no',relocation:'yes'}}};
+  const canada = {location:'Toronto, ON, Canada',countryCode:'CA'};
+  const us = {location:'Boston, MA, United States',countryCode:'US'};
+  const combined = 'Will you now or in the future require visa sponsorship?';
+  assert.equal(api.known(applicant,combined,canada),'No');
+  assert.equal(api.known(applicant,combined,us),'');
+  assert.equal(api.known(applicant,combined,{location:'Remote worldwide'}),'');
+  assert.equal(api.known(applicant,'Do you currently require sponsorship?',canada),'');
+  assert.equal(api.known(applicant,'Are you legally authorized to work in Canada?',canada),'Yes');
+  assert.equal(api.known(applicant,'Are you legally authorized to work without sponsorship?',canada),'');
+  assert.equal(api.known(applicant,'Are you willing to relocate for this role?',canada),'Yes');
 });

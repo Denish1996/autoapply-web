@@ -35,7 +35,7 @@ const ApplicationKit = (() => {
       return {ats:'greenhouse', board, externalId:third};
     }
     if (slug(board || '') && slug(second || '')) {
-      if (host === 'jobs.lever.co') return {ats:'lever', board, externalId:second};
+      if (host === 'jobs.lever.co' || host === 'jobs.eu.lever.co') return {ats:'lever', board, externalId:second, eu:host === 'jobs.eu.lever.co'};
       if (host === 'jobs.ashbyhq.com') return {ats:'ashby', board, externalId:second};
     }
     if (host.endsWith('.myworkdayjobs.com') && path.includes('/job/')) return {ats:'workday'};
@@ -51,6 +51,8 @@ const ApplicationKit = (() => {
       location:clean(raw.location).slice(0,480), countryCode:clean(raw.countryCode).slice(0,3),
       postedAt:raw.postedAt, application_deadline:raw.application_deadline || raw.validThrough,
       catalog:raw.catalog, indexedAt:raw.indexedAt, employment:raw.employment, workplace:raw.workplace,
+      detailRef:Number.isSafeInteger(raw.detailRef?.row) && raw.detailRef.row >= 0 &&
+        typeof raw.detailRef.version === 'string' && raw.detailRef.version.length < 160 ? raw.detailRef : null,
       ats:clean(raw.ats), board:clean(raw.board), externalId:clean(raw.externalId),
       resumeId:clean(raw.resumeId), id:Desk.key(), updated:Date.now(), state:'queued'
     };
@@ -60,9 +62,10 @@ const ApplicationKit = (() => {
     return item;
   }
   function chooseResume(person, listing) {
-    if (listing.resumeId) return person.resumes.find(item => item.id === listing.resumeId);
+    const selected = person.resumes.find(item => item.id === listing.resumeId);
+    if (selected) return selected;
     const targeted = person.resumes.map(item => ({item, hit:JobSearch.evidence(listing,
-      JobSearch.compile(item.targetTitles.join(', ')),{titleOnly:true})?.rank || 0}));
+      JobSearch.compile((item.targetTitles || []).join(', ')),{titleOnly:true})?.rank || 0}));
     targeted.sort((a,b) => b.hit - a.hit || Number(!!b.item.isDefault) - Number(!!a.item.isDefault));
     return targeted[0]?.item;
   }
@@ -81,33 +84,27 @@ const ApplicationKit = (() => {
     };
   }
   function letter(person, item) {
-    const contact = fields(person);
-    const paragraphs = [`Dear ${item.company} hiring team,`,
-      `I’m applying for the ${item.title} position${item.location ? ` in ${item.location}` : ''}.`];
-    const experience = contact.title ? `I currently work as ${contact.title}${contact.company ? ` at ${contact.company}` : ''}.` : '';
-    const skills = (person.profile.skills || []).filter(Boolean).slice(0,4);
-    const background = [experience, skills.length ? `My skills include ${skills.join(', ')}.` : ''].filter(Boolean).join(' ');
-    if (background) paragraphs.push(background);
-    paragraphs.push('I would welcome the opportunity to discuss how my experience could contribute to your team. Thank you for considering my application.',
-      ['Best regards,', contact.name, contact.email, contact.phone].filter(Boolean).join('\n'));
-    return paragraphs.join('\n\n');
+    return item.letterOverride || ApplicationMaterials.letter({profile:person.profile,contact:fields(person),item,resume:chooseResume(person,item)});
   }
-  const sensitive = /\b(password|passcode|captcha|otp|code sent|verification|authentication|account number|bank account|social security|passport|login|signature|ssn|pin|secret|token)\b/i;
-  const answerKey = label => clean(label).toLowerCase().replace(/[?*:]+$/,'').trim();
-  function known(person, label) {
-    if (sensitive.test(label)) return '';
+  const {sensitive,key:answerKey} = ApplicationMaterials;
+  function known(person, label, item) {
+    if (!label || sensitive.test(label)) return '';
     const normalized = answerKey(label);
-    const exact = person.answers.find(item => answerKey(item.question) === normalized);
+    if (ApplicationMaterials.scoped.test(normalized)) return ApplicationMaterials.recurring(person.profile,label,item);
+    const exact = person.answers?.find(answer => answerKey(answer.question) === normalized);
     if (exact) return clean(exact.answer);
     const data = fields(person);
     const mapping = new Map([
-      ['first name','first_name'], ['last name','last_name'], ['full name','name'], ['email','email'],
-      ['phone','phone'], ['phone number','phone'], ['location','location'], ['current company','company'],
+      ['first name','first_name'], ['last name','last_name'], ['full name','name'],
+      ['email','email'], ['email address','email'], ['contact email','email'], ['phone','phone'], ['phone number','phone'],
+      ['location','location'], ['current location','location'], ['current company','company'], ['current employer','company'],
       ['linkedin','linkedin_url'], ['linkedin profile','linkedin_url'], ['linkedin url','linkedin_url'],
       ['github','github_url'], ['github url','github_url'], ['website','website_url'], ['portfolio','website_url'],
-      ['current title','title'], ['current role','title'], ['notice period','availability'], ['years of experience','years']
+      ['current title','title'], ['current role','title'], ['notice period','availability'],
+      ['when can you start','availability'], ['when could you start','availability'], ['available start date','availability'],
+      ['years of experience','years'], ['how many years of experience do you have','years']
     ]);
-    return data[mapping.get(normalized)] || '';
+    return ApplicationMaterials.recurring(person.profile,label,item) || data[mapping.get(normalized)] || '';
   }
   function employerUrl(item) {
     const source = safeLink(item.url);
@@ -139,13 +136,71 @@ const ApplicationKit = (() => {
     signal.throwIfAborted();
     return data;
   }
-  async function questionsFor(item, signal) {
+  function listingDescription(raw, method) {
+    const description = ApplicationMaterials.description(raw);
+    return description ? {description,descriptionSource:method} : {};
+  }
+  function samePosting(first,second) {
+    try {
+      const a = new URL(first), b = new URL(second);
+      return a.origin === b.origin && a.pathname.replace(/\/$/,'') === b.pathname.replace(/\/$/,'');
+    } catch { return false; }
+  }
+  async function publishedDetails(item,signal) {
     const ref = provider(item.url);
-    if (ref.ats !== 'greenhouse') return [];
-    const data = await publicData(`https://boards-api.greenhouse.io/v1/boards/${ref.board}/jobs/${ref.externalId}?questions=true`,signal);
-    if (String(data.id) !== ref.externalId || !Array.isArray(data.questions)) return [];
-    return data.questions.filter(q => q.label && !sensitive.test(q.label) && !/^(first name|last name|email|phone|resume\/cv|cover letter)$/i.test(q.label))
-      .slice(0,30).map(q=>({label:clean(q.label).slice(0,360),required:!!q.required}));
+    if (ref.ats === 'greenhouse') {
+      const data = await publicData(`https://boards-api.greenhouse.io/v1/boards/${ref.board}/jobs/${ref.externalId}?content=true&questions=true`,signal);
+      const resolved = provider(data.absolute_url);
+      if (String(data.id) !== ref.externalId || resolved.ats === 'greenhouse' && resolved.externalId !== ref.externalId) return {};
+      const questions = (Array.isArray(data.questions) ? data.questions : []).filter(q => q.label && !sensitive.test(q.label) &&
+        !/^(first name|last name|email|phone|resume\/cv|cover letter)$/i.test(q.label)).slice(0,30)
+        .map(q=>({label:clean(q.label).slice(0,360),required:!!q.required}));
+      return {...listingDescription(data.content,'Employer posting'),questions,
+        ...(data.title ? {title:clean(data.title).slice(0,220)} : {}),
+        ...(data.company_name ? {company:clean(data.company_name).slice(0,160)} : {}),
+        ...(data.location?.name ? {location:clean(data.location.name).slice(0,450)} : {})};
+    }
+    if (ref.ats === 'lever') {
+      const host = ref.eu ? 'api.eu.lever.co' : 'api.lever.co';
+      const data = await publicData(`https://${host}/v0/postings/${ref.board}/${ref.externalId}`,signal);
+      if (data.id !== ref.externalId || !samePosting(data.hostedUrl,item.url)) return {};
+      return {...listingDescription([data.descriptionPlain || data.description,...(data.lists || []).map(list=>list.content),
+          data.additionalPlain || data.additional].filter(Boolean).join('\n'),'Employer posting'),
+        ...(data.text ? {title:clean(data.text).slice(0,220)} : {}),
+        ...(data.categories?.location ? {location:clean(data.categories.location).slice(0,450)} : {})};
+    }
+    if (ref.ats === 'ashby') {
+      const data = await publicData(`https://api.ashbyhq.com/posting-api/job-board/${ref.board}`,signal);
+      const match = Array.isArray(data.jobs) && data.jobs.find(row=>samePosting(row.jobUrl,item.url));
+      if (!match || match.isListed === false) return {};
+      return {...listingDescription(match.descriptionPlain || match.descriptionHtml,'Employer posting'),
+        ...(match.title ? {title:clean(match.title).slice(0,220)} : {}),
+        ...(match.location ? {location:clean(match.location).slice(0,450)} : {})};
+    }
+    return {};
+  }
+  function indexedDetails(item,signal) {
+    if (!item.detailRef || !item.catalog) return Promise.resolve({});
+    return new Promise(resolve => {
+      let worker;
+      let timer;
+      function end(value) {
+        clearTimeout(timer);
+        worker?.terminate();
+        signal.removeEventListener('abort',stop);
+        resolve(listingDescription(value,'Public job index'));
+      }
+      const stop = () => end('');
+      if (signal.aborted) return stop();
+      try {
+        worker = new Worker('./career-index-v1.js?kit=1');
+        signal.addEventListener('abort',stop,{once:true});
+        worker.onmessage = event => end(event.data.description);
+        worker.onerror = stop;
+        timer = setTimeout(stop,10000);
+        worker.postMessage({detail:{source:item.catalog,url:item.url,detailRef:item.detailRef}});
+      } catch { stop(); }
+    });
   }
   // https://docs.worklittle.com/business/api/public-job-board
   // Only an exact public board URL can select this adapter. Never use a listing's
@@ -153,46 +208,69 @@ const ApplicationKit = (() => {
   function assess(data, ref, person, item, resume) {
     const job = data.job ?? data.data?.job ?? data.data ?? data;
     const external = {state:'ready', note:'Complete this form on the employer site.'};
-    const gated = value => value && (value.preview || value.requires_captcha || value.captcha_required ||
-      value.requires_verification || value.verification_required || value.email_verification_required ||
-      value.requires_login || value.requires_account || value.requires_consent || value.consent_required);
-    if (!job || typeof job !== 'object' || job.apply_url ||
-        [data, data.data, job, data.features, data.data?.features, job.features].some(gated)) return external;
+    const gates = [data, data.data, job, data.features, data.data?.features, job?.features].filter(Boolean);
+    if (!job || typeof job !== 'object' || gates.some(value => value.preview)) return external;
     if (job.accepting_applicants === false || job.open_to_candidates === false || job.public_visible === false ||
         job.status && !['published','open'].includes(job.status) || Date.parse(job.end_date) < Date.now()) {
       return {state:'closed',note:'This role is not accepting applications.'};
     }
     const org = data.organization ?? data.company ?? job.organization ?? job.company;
-    const company = clean(typeof org === 'string' ? org : org?.name || job.company_name || ref.board);
+    const company = clean(typeof org === 'string' ? org : org?.name || job.company_name || item.company);
     const id = String(job.id || job.public_job_id || job.job_id || '');
     if (!slug(id) || !job.title || (org?.slug && org.slug !== ref.board) ||
-        ![job.slug,job.public_slug,job.id,job.job_id,job.public_job_id].includes(ref.externalId) ||
-        !Array.isArray(job.application_fields) || !job.application_fields.length) return external;
-    const role = {title:clean(job.title).slice(0,220), company:company.slice(0,160), location:clean(job.location || item.location).slice(0,450)};
+        ![job.slug,job.public_slug,job.id,job.job_id,job.public_job_id].includes(ref.externalId)) return external;
+    const role = {title:clean(job.title).slice(0,220), company:company.slice(0,160),
+      location:clean(job.location || item.location).slice(0,450)};
+    const context = {...item,...role,countryCode:JobCountries.resolve(job.location_country) || item.countryCode};
+    const form = Array.isArray(job.application_fields) ? job.application_fields : [];
+    const questions = form.filter(field => field.kind === 'custom' && field.label && !sensitive.test(field.label)).slice(0,30)
+      .map(field => ({label:clean(field.label).slice(0,360),required:!!field.required}));
+    const details = {...role,...listingDescription(job.description,'Employer posting'),questions,
+      ...(context.countryCode ? {countryCode:context.countryCode} : {})};
+    if (gates.some(value => value.requires_login || value.requires_account)) {
+      return {...external,...details,state:'signin',note:'This employer asks applicants to sign in on its site.'};
+    }
+    if (job.apply_url || gates.some(value => value.requires_captcha || value.captcha_required || value.requires_verification ||
+        value.verification_required || value.email_verification_required || value.requires_consent || value.consent_required) ||
+        !form.length || form.length > 45) return {...external,...details};
     const values = fields(person);
     const send = [];
+    const answers = [];
     const missing = [];
-    for (const field of job.application_fields) {
-      const key = field.builtin || field.id;
-      if (field.kind !== 'builtin' || !['name','phone','email','resume_file','linkedin_url','github_url','website_url'].includes(key)) {
-        return {...external,...role, note:'The employer has additional questions. Complete them on the job site.'};
+    const identifiers = new Set();
+    const manual = {...external,...details,note:'This form has questions or documents to complete on the employer site.'};
+    for (const field of form) {
+      if (field.kind === 'custom') {
+        const question = clean(field.label).slice(0,360);
+        if (!['short_text','long_text'].includes(field.type) || !slug(field.id || '') || identifiers.has(field.id) ||
+            ['constructor','prototype','toString'].includes(field.id) || !question || sensitive.test(question)) return manual;
+        identifiers.add(field.id);
+        const answer = known(person,question,context);
+        if (!answer) {
+          if (field.required) return manual;
+          continue;
+        }
+        if (answer.length > (field.type === 'short_text' ? 240 : 2200)) return manual;
+        answers.push({id:field.id,question,answer});
+        continue;
       }
+      const key = field.builtin || field.id;
+      if (field.kind !== 'builtin' || !['name','phone','email','resume_file'].includes(key)) return manual;
       const value = key === 'resume_file' ? resume?.id : values[key];
       if (field.required && !value) missing.push(key.replace('_file',''));
       if (value) send.push(key);
     }
     if (!values.first_name || !values.last_name) missing.push('full name');
     if (!/^\S+@\S+\.\S+$/.test(values.email) || /@example\.(?:org|com|net)$/i.test(values.email)) missing.push('valid email');
-    if (!send.includes('email') || !send.includes('name')) {
-      if (!missing.length) return external;
-    }
-    if (missing.length) return {...role,state:'details',note:`Add ${[...new Set(missing)].join(', ')} to continue.`};
-    if (send.includes('resume_file') && resume.size > 10 * 1024 * 1024) return {...role,state:'details',note:'Choose a résumé of 10 MB or less.'};
+    if ((!send.includes('email') || !send.includes('name')) && !missing.length) return {...external,...details};
+    if (missing.length) return {...details,state:'details',note:`Add ${[...new Set(missing)].join(', ')} to continue.`};
+    if (send.includes('resume_file') && resume.size > 10 * 1024 * 1024) return {...details,state:'details',note:'Choose a résumé of 10 MB or less.'};
     const spec = {id, board:ref.board, send:[...new Set(send)].sort(), revision:person.settingsRevision,
       resumeId:send.includes('resume_file') ? resume.id : null,
       alerts:(data.features ?? job.features)?.similar_job_alerts !== false,
       jobId:job.job_id || job.public_job_id || null, ...role};
-    return {...role,state:'review', spec, note:'Review the details prepared on this device.'};
+    if (answers.length) spec.answers = answers.sort((a,b)=>a.id.localeCompare(b.id));
+    return {...details,state:'review', spec, note:'Review the details prepared on this device.'};
   }
   async function prepare(person,item,signal) {
     const ref = provider(item.url);
@@ -206,11 +284,15 @@ const ApplicationKit = (() => {
     const verified = await FreshJobs.verify(item,signal);
     signal.throwIfAborted();
     if (verified.freshness.closed) return {...common,state:'closed',note:'The listing has closed.'};
-    const questions = await questionsFor(item,signal).catch(() => []);
+    // Indexed results already have an exact pointer. Ask a public ATS feed for
+    // questions (Greenhouse) or as a fallback, not for arbitrary employer URLs.
+    const details = ref.ats === 'greenhouse' ? await publishedDetails(item,signal).catch(()=>({})) : {};
+    if (!details.description) Object.assign(details, await indexedDetails(item,signal));
+    if (!details.description && ['lever','ashby'].includes(ref.ats)) Object.assign(details,await publishedDetails(item,signal).catch(()=>({})));
     signal.throwIfAborted();
     const note = verified.freshness.changed ? 'The employer updated this role. Review the changes on the job site.' :
       verified.freshness.live ? 'Listing verified. Finish on the employer site.' : 'Prepared. Check that the job is still open on the employer site.';
-    return {...common, questions, title:verified.title, location:verified.location, state:'ready', note};
+    return {...common,title:verified.title,location:verified.location,...details,state:'ready',note};
   }
   function readFile(blob,signal) {
     return new Promise((resolve,reject) => {
@@ -230,6 +312,7 @@ const ApplicationKit = (() => {
     const data = fields(person);
     const body = {};
     if (spec.alerts) body.similar_job_alerts = false;
+    if (spec.answers?.length) body.answers = Object.fromEntries(spec.answers.map(({id,answer})=>[id,answer]));
     for (const key of spec.send) {
       if (key === 'resume_file') {
         const blob = await Desk.file(person.id,spec.resumeId);

@@ -14,6 +14,7 @@ const DeviceData = (() => {
       obj[parts.at(-1)] = type === 'list' ? words(value) : type === 'num' ?
         Number.isFinite(value) ? value : null : limit(value,600);
     }
+    if (record?.screening) profile.screening = ApplicantSetup.savedScreening(record);
     return profile;
   }
   function entries(source) {
@@ -37,11 +38,15 @@ const DeviceData = (() => {
     for (const row of raw.jobs.slice(0,5000)) {
       if (!row || !ApplicationKit.safeLink(row.url)) continue;
       const item = ApplicationKit.job({url:row.url, title:row.title, company:row.company,location:row.location,
-        postedAt:row.postedAt,application_deadline:row.application_deadline});
+        postedAt:row.postedAt,application_deadline:row.application_deadline,countryCode:row.countryCode});
       if (seen.has(item.identity)) continue;
       seen.add(item.identity);
       const state = row.state || row.status;
       item.imported = true;
+      if (raw.format === 'autoapply-device-v2') {
+        item.descriptionOverride = ApplicationMaterials.description(row.descriptionOverride);
+        if (typeof row.letterOverride === 'string') item.letterOverride = row.letterOverride.trim().slice(0,8000);
+      }
       if (state === 'submitted') {
         item.state = 'submitted';
         item.stage = STAGES.some(([key])=>row.stage === key) ? row.stage : 'applied';
@@ -51,6 +56,9 @@ const DeviceData = (() => {
       } else if (['check','sending','applying','opened','approved','failed'].includes(state)) {
         item.state = 'check';
         item.note = 'Check what happened on the employer site before continuing.';
+      } else if (state === 'signin') {
+        item.state = 'signin';
+        item.note = 'Employer sign-in needed. Your place is saved.';
       } else if (state === 'verify') {
         item.state = 'verify';
         item.verifyAt = Number(row.verifyAt) || Date.now();
@@ -64,8 +72,8 @@ const DeviceData = (() => {
   }
   function backup(person) {
     const {profile,answers,search} = person;
-    const jobs = person.jobs.map(({url,title,company,location,state,postedAt,application_deadline,submittedAt,stage,verifyAt})=>
-      ({url,title,company,location,state,postedAt,application_deadline,submittedAt,stage,verifyAt}));
+    const jobs = person.jobs.map(({url,title,company,location,state,postedAt,application_deadline,submittedAt,stage,verifyAt,countryCode,descriptionOverride,letterOverride})=>
+      ({url,title,company,location,state,postedAt,application_deadline,submittedAt,stage,verifyAt,countryCode,descriptionOverride,letterOverride}));
     return {format:'autoapply-device-v2',profile,answers,search,jobs};
   }
   async function offer(raw) {
@@ -113,7 +121,7 @@ const DeviceData = (() => {
     const profiles = await Desk.priorDevice(email);
     for (const {person,files} of profiles) {
       if (!allowed()) return;
-      const next = fromRecord(person);
+      const next = fromRecord({...person,format:'autoapply-device-v2'});
       next.resumes = files.filter(({blob})=>blob && blob.size > 0 && blob.size <= 20*1024*1024).map(item=>item.resume);
       const id = `prior:${person.id}`;
       await Desk.change(id,(p,storage) => {

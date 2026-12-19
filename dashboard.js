@@ -85,7 +85,7 @@ const tabs = [
   ['jobs', ICON.jobs, 'Jobs'], ['queue',ICON.queue,'Queue'], ['applications',ICON.applications,'Applications'],
   ['questions',ICON.questions,'For you'], ['resumes',ICON.resumes,'Résumés'], ['profile',ICON.profile,'Profile']
 ];
-const menuTabs = [['profile',ICON.profile,'Profile'],['preferences',ICON.preferences,'Job preferences'],
+const menuTabs = [['profile',ICON.profile,'Profile'],['setup',ICON.applications,'Application setup'],['preferences',ICON.preferences,'Job preferences'],
   ['mail',ICON.mail,'Verification email'], ['device',ICON.database,'Manage device data']];
 const initials = p => `${p.firstName?.[0] || ''}${p.lastName?.[0] || ''}`.toUpperCase() || 'Me';
 const fullName = person => ApplicationKit.fields(person).name || person.profile.email || 'My profile';
@@ -152,7 +152,8 @@ function showPerson(person) {
   S.drawer = S.feed = S.feedData = S.filter = null;
   S.dismissed = false;
   const prior = store.get(Desk.pref(`tab.${person.id}`));
-  S.tab = VIEWS[prior] && (prior !== 'family' || S.account?.role === 'admin') ? prior : 'jobs';
+  const newApplicant = !person.setupDone && !person.profile.firstName && !person.jobs.length && !person.resumes.length;
+  S.tab = VIEWS[prior] && (prior !== 'family' || S.account?.role === 'admin') ? prior : newApplicant ? 'setup' : 'jobs';
   DeviceQueue.attach(person.id);
   listPeople().catch(fail);
   render();
@@ -172,6 +173,7 @@ function updateState(person) {
     const now = byId(S.drawer);
     if (!now) closeDrawer();
     else if (now.state !== last?.state || now.resumeId !== last?.resumeId || now.note !== last?.note ||
+        now.letterOverride !== last?.letterOverride || now.descriptionOverride !== last?.descriptionOverride ||
         previous.stopped !== person.stopped || previous.settingsRevision !== person.settingsRevision) openJob(now.id,false);
   }
 }

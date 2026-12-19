@@ -63,7 +63,7 @@ async function open(source, signal) {
     const cols = Object.fromEntries(group.columns.map(c => [c.meta_data.path_in_schema[0],c.meta_data]));
     return {start, end:offset, cols};
   });
-  const entry = {source, groups, byteLength, updated, metadata, range, created:Date.now()};
+  const entry = {source, groups, byteLength, updated, version, metadata, range, created:Date.now()};
   files.set(source,entry);
   return entry;
 }
@@ -190,9 +190,12 @@ async function search(message, signal) {
       try {
         const records = await readGroup(index,group,signal);
         signal.throwIfAborted();
-        for (const raw of records) {
+        for (const [position, raw] of records.entries()) {
           const job = select(raw,index,filter,plan,now);
-          if (job && (!filter.verified || job.ats)) rows.push(job);
+          if (job && (!filter.verified || job.ats)) {
+            if (group.cols.description) job.detailRef = {row:group.start + position, version:index.version};
+            rows.push(job);
+          }
           if (!plan.clauses.length && rows.length >= 2400) break;
         }
         visited.add(`${index.source}:${group.start}`);
@@ -208,11 +211,43 @@ async function search(message, signal) {
   const unique = JobSearch.combine([],rows,filter.sort);
   postMessage({seq,rows:unique.slice(0,650),more:more || !!tasks.length,failed,completed,visited:[...visited],limited:unique.length>650});
 }
+const detailSources = new Set(['jobbankca','workday','greenhouse','phenom','lever','ashby']);
+// Read a description only when its posting is prepared, never in the search results.
+// The ETag and exact public posting link prevent mixing up different jobs.
+async function readDescription({source,url,detailRef}, signal) {
+  if (!detailSources.has(source) || !Number.isSafeInteger(detailRef?.row) || detailRef.row < 0 ||
+      !JobSearch.safeListing(source,url)) return '';
+  const index = await open(source,signal);
+  if (index.version !== detailRef.version) return '';
+  const groupNumber = index.groups.findIndex(({start,end}) => start <= detailRef.row && detailRef.row < end);
+  if (groupNumber < 0) return '';
+  const column = index.metadata.row_groups[groupNumber].columns.find(entry=>entry.meta_data?.path_in_schema[0] === 'description');
+  if (!column) return '';
+  const hasPages = Number(column.offset_index_offset) > 0 && column.offset_index_length > 0 && column.offset_index_length < 128_000;
+  if (!hasPages && (Number(column.meta_data.total_compressed_size) > 1_400_000 ||
+      Number(column.meta_data.total_uncompressed_size) > 10_000_000)) return '';
+  let budget = 2_400_000;
+  const file = {byteLength:index.byteLength, slice(left,right) {
+    budget -= right - left;
+    if (budget < 0) throw new Error('Posting read limit');
+    return index.range(left,right,signal);
+  }};
+  const [row] = await ColumnReader.parquetReadObjects({file,metadata:index.metadata,columns:['url','description'],
+    useOffsetIndex:true,compressors,rowStart:detailRef.row,rowEnd:detailRef.row+1});
+  signal.throwIfAborted();
+  return JobSearch.safeListing(source,row?.url || '') === url && typeof row?.description === 'string' ? row.description.slice(0,48000) : '';
+}
 self.onmessage = event => {
   current?.abort();
-  if (!event.data?.filter) return;
+  if (!event.data?.filter && !event.data?.detail) return;
   current = new AbortController();
   const {signal} = current;
+  if (event.data.detail) {
+    readDescription(event.data.detail,signal).catch(()=>'').then(description=>{
+      if (!signal.aborted) postMessage({description});
+    });
+    return;
+  }
   search(event.data,signal).catch(() => {
     if (!signal.aborted) postMessage({seq:event.data.seq, rows:[],failed:1});
   });

@@ -158,3 +158,12 @@ body.has-progress main {padding-bottom:202px}
 .auth-card #authStatus:empty { display:none; }
 .auth-error { color:var(--bad); }
 .auth-link { color:var(--accent); font:inherit; background:none; border:none; cursor:pointer; padding:12px 0 2px; text-decoration:underline; }
+
+#applicationSetup section.card { margin-bottom:14px; }
+#applicationSetup [hidden] { display:none !important; }
+#applicationSetup .setup-step { color:var(--accent); font-weight:650; margin-bottom:4px; }
+#applicationSetup #setupResumeStatus:empty { display:none; }
+.letter-panel .cover-draft { width:100%; min-height:12em; resize:vertical; font-size:14px; line-height:1.55; }
+.letter-panel .cover-source > div { max-height:15em; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; padding:8px 0; }
+.letter-panel .steps { margin-top:10px; flex-wrap:wrap; }
+.handoff .steps .btn { text-align:center; }
