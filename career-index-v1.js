@@ -1,6 +1,6 @@
 // The only external requests here are anonymous HEAD and byte ranges of fixed
 // public, daily CC0 datasets (https://data.stapply.ai). The search stays local.
-importScripts('./vendor/column-reader-v1.js', './country-index-v1.js', './job-countries-v1.js', './job-search-v1.js');
+importScripts('./vendor/column-reader-v1.js', './country-index-v1.js', './job-countries-v1.js', './job-search-v1.js?device=2');
 const day = 86400000;
 const files = new Map();
 const blocks = new Map();
@@ -117,7 +117,8 @@ function select(raw, index, filter, plan, now) {
   if (!posted || posted > now + 300000 || now-posted > (filter.days || 30)*day) return;
   const deadline = raw.application_deadline;
   if (deadline && (!Date.parse(deadline) || Date.parse(deadline) < now)) return;
-  const evidence = JobSearch.evidence(raw,plan,filter);
+  if (!plan.clauses.length && !filter.country && now-posted > 7*day) return;
+  const evidence = plan.clauses.length ? JobSearch.evidence(raw,plan,filter) : {rank:0,reason:'Recent posting',term:''};
   if (!evidence || prospect.test(raw.title) || prospect.test(raw.company)) return;
   const url = JobSearch.safeListing(index.source,raw.url);
   if (!url) return;
@@ -133,6 +134,8 @@ function select(raw, index, filter, plan, now) {
   const [,board,second,third] = endpoint.pathname.split('/');
   if (index.source === 'greenhouse' && !endpoint.hostname.includes('.eu.') && second === 'jobs' && /^\d+$/.test(third)) {
     Object.assign(job,{ats:'greenhouse',board,externalId:third});
+  } else if (index.source === 'lever' && second && endpoint.hostname === 'jobs.lever.co') {
+    Object.assign(job,{ats:'lever',board,externalId:second});
   } else if (index.source === 'ashby' && second) {
     Object.assign(job,{ats:'ashby',board,externalId:second});
   }
@@ -181,7 +184,7 @@ async function search(message, signal) {
   const now = Date.now();
   let completed = 0;
   async function consume() {
-    while (tasks.length) {
+    while (tasks.length && (plan.clauses.length || rows.length < 2400)) {
       signal.throwIfAborted();
       const {index,group} = tasks.shift();
       try {
@@ -190,6 +193,7 @@ async function search(message, signal) {
         for (const raw of records) {
           const job = select(raw,index,filter,plan,now);
           if (job && (!filter.verified || job.ats)) rows.push(job);
+          if (!plan.clauses.length && rows.length >= 2400) break;
         }
         visited.add(`${index.source}:${group.start}`);
         completed++;
@@ -202,7 +206,7 @@ async function search(message, signal) {
   await Promise.all([consume(),consume()]);
   signal.throwIfAborted();
   const unique = JobSearch.combine([],rows,filter.sort);
-  postMessage({seq,rows:unique.slice(0,650),more,failed,completed,visited:[...visited],limited:unique.length>650});
+  postMessage({seq,rows:unique.slice(0,650),more:more || !!tasks.length,failed,completed,visited:[...visited],limited:unique.length>650});
 }
 self.onmessage = event => {
   current?.abort();

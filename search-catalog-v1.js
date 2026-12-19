@@ -1,41 +1,10 @@
-// Account listings have persistent tracker IDs. Public index hits are read-only
-// suggestions until the user explicitly imports a link. Never invent an ID or fit.
+// Device search: no account fetch, online service or personal data in worker queries.
 const CareerIndex = (() => {
   let worker;
   let state;
   let serial = 0;
   let timer;
-  let history;
   const optedIn = new Set();
-  const keyFor = owner => `aa.ignored.jobs.${owner}`;
-  function hidden(owner) {
-    try { return new Set(JSON.parse(store.get(keyFor(owner)) || '[]')); }
-    catch { return new Set(); }
-  }
-  function remember(job) {
-    if (!job || !S.userId) return;
-    const previous = hidden(S.userId);
-    previous.add(JobSearch.identity(job));
-    store.set(keyFor(S.userId),JSON.stringify([...previous].slice(-600)));
-    if (state?.owner === S.userId) {
-      state.skip.add(JobSearch.identity(job));
-      state.skip.add(JobSearch.jobShape(job));
-    }
-  }
-  function invalidateHistory() { history = null; }
-  function excluded(owner) {
-    if (!history || history.owner !== owner || Date.now() - history.at > 180000) {
-      const seen = api(`${U()}/jobs?status=applications`).catch(() => []);
-      const queued = api(`${U()}/feed?view=saved&all=1&limit=1000`).catch(() => null);
-      const promise = Promise.all([seen,queued]).then(([seen,queue]) => {
-        const rows = [...(Array.isArray(seen) ? seen : []), ...(queue?.rows || []).filter(job=>job.saved)];
-        return rows.flatMap(job => [JobSearch.identity(job),JobSearch.jobShape(job)]).filter(Boolean);
-      });
-      const deadline = new Promise(resolve => setTimeout(() => resolve([]), 5000));
-      history = {owner,at:Date.now(),promise:Promise.race([promise,deadline])};
-    }
-    return history.promise;
-  }
   function cancel(terminate = false) {
     clearTimeout(timer);
     ++serial;
@@ -63,7 +32,7 @@ const CareerIndex = (() => {
       const row = indexed.ats ? FreshJobs.inspect(indexed) : indexed;
       if (row.freshness.closed || (filters.verified && !row.freshness.live)) continue;
       if (row.freshness.live) {
-        const hit = JobSearch.evidence(row,plan,filters);
+        const hit = plan.clauses.length ? JobSearch.evidence(row,plan,filters) : indexed.evidence;
         if (!hit || !JobCountries.matches(row,filters.country)) continue;
         if (row.freshness.changed) {
           const text = `${row.location} ${row.title}`;
@@ -95,16 +64,13 @@ const CareerIndex = (() => {
       session.notify();
     };
     try {
-      worker ||= new Worker('./career-index-v1.js');
+      worker ||= new Worker('./career-index-v1.js?device=2');
       timer = setTimeout(fail,30000);
       worker.onerror = fail;
       worker.onmessage = async event => {
         const result = event.data;
         if (!valid() || result.seq !== seq) return;
-        const exclusions = await session.history;
-        if (!valid()) return;
         clearTimeout(timer);
-        for (const key of exclusions) session.skip.add(key);
         session.rows.push(...result.rows);
         session.visited = result.visited || session.visited;
         session.page++;
@@ -126,11 +92,9 @@ const CareerIndex = (() => {
     } catch { queueMicrotask(fail); }
   }
   function disabled(f, search) {
-    if (!f.query || f.view !== 'all' || OFF || !navigator.onLine || f.autoOnly) return 'off';
-    if (search.searchEverywhere === false) return 'preferences';
-    if (f.min || f.pay || f.maxexp || f.degree || f.visa) return 'filters';
+    if (!navigator.onLine) return 'offline';
     if (navigator.connection?.saveData && !optedIn.has(f.uid)) return 'metered';
-    if (!JobSearch.compile(f.query).clauses.length) return 'off';
+    if (f.query && !JobSearch.compile(f.query).clauses.length) return 'off';
     return '';
   }
   function results(feed, search, notify) {
@@ -152,7 +116,7 @@ const CareerIndex = (() => {
     }
     cancel();
     state = {owner:feed.uid,filter,key,at:Date.now(),rows:[],page:0,visited:[],
-      skip:hidden(feed.uid),history:excluded(feed.uid),notify};
+      notify};
     start(state);
     return state;
   }
@@ -166,12 +130,11 @@ const CareerIndex = (() => {
     state.notify();
   }
   function status(session, number) {
-    if (session.reason === 'off') return '';
-    if (session.reason === 'filters') return 'Showing account jobs only. The public index lacks the details needed for these filters.';
-    if (session.reason === 'preferences') return 'Search everywhere is off in <button type="button" class="search-action" data-tab="preferences">Job preferences</button>';
+    if (session.reason === 'offline') return 'Offline · Your saved queue is still available.';
+    if (session.reason === 'off') return 'Enter a title, skill or company.';
     if (session.reason === 'metered') return 'Data saver is on. <button type="button" class="search-action" data-expand-jobs>Search the public index</button>';
     const parts = [];
-    if (session.busy) parts.push('Searching more employers…');
+    if (session.busy) parts.push('Searching employers…');
     if (session.checking) parts.push('Checking employer listings…');
     if (number) parts.push(`${number.toLocaleString()} from the daily index`);
     if (session.failed) parts.push(session.visited.length ? 'Some sources unavailable' : 'Daily index unavailable');
@@ -181,5 +144,5 @@ const CareerIndex = (() => {
       ? `<button class="search-action" type="button" data-expand-jobs>${session.more ? 'Search more employers' : 'Retry index'}</button>` : '';
     return `<span>${parts.join(' · ')}</span>${link}`;
   }
-  return {results,listed,more,status,cancel,remember,invalidateHistory};
+  return {results,listed,more,status,cancel};
 })();

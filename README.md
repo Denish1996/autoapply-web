@@ -1,2 +1,12 @@
-# autoapply-web
-AutoApply dashboard (web page only; the app runs on the owner's computer)
+# AutoApply
+
+[Open AutoApply](https://denish1996.github.io/autoapply-web/) on your phone or computer. The site is hosted on GitHub Pages; search, résumé reading, profile, preparation and queue management run in the browser. No cloud worker, extension, install or AutoApply account is required for normal use.
+
+1. Save your profile and optional résumé. You can reuse screening answers without saving passwords or verification codes.
+2. Use **Queue**, **Apply** or **Add by link**. The queue prepares jobs while the tab is visible and online. Going offline, locking your phone or closing the tab pauses processing; opening AutoApply in the same browser resumes it. **Stop** persists across reloads until you select **Resume**. Queue progress distinguishes prepared jobs from submitted applications. **Enable alerts** in Queue is optional; device notifications depend on browser support and permission.
+3. For supported [Worklittle](https://docs.worklittle.com/business/api/public-job-board) boards with a compatible public form, review the listed fields and select **Send application**. Only that employer receives those fields and the selected résumé if requested. A successful receipt is shown in **Applications**. If a send was interrupted without a receipt, check the employer instead of submitting twice. Other boards use **Open application**: reuse the prepared copyable details and selected résumé, complete the form and confirm submission in AutoApply when it succeeds. Job search and queueing alone never submit to an employer.
+4. Complete CAPTCHA, sign-in and email verification on the employer site. Open your inbox before requesting a code or link. Use **Waiting for email** to save your place; if it expires, use **Resend** on the employer site when you return. AutoApply does not send or read verification emails, create employer accounts, or keep running in the background.
+
+Your profiles, résumé files and tracker are stored in this browser, not synced across devices. Clearing site data deletes them. **Manage device data** has a settings and tracker backup (résumé binaries are not included) and an optional, read-only import of a previously backed-up AutoApply account. Importing an old queue does not authorize any submissions. A legacy server that is still running is not shut down by this website update.
+
+See [the search guide](SEARCH.md) for data sources and filters. Run `node --test` to check search, location, queue and application adapter logic without sending applications.

@@ -1,0 +1,268 @@
+// Public metadata is read anonymously. Only sendApproved() can transmit a profile;
+// employers with private integrations always use their own application page.
+const ApplicationKit = (() => {
+  const clean = value => String(value ?? '').replace(/\s+/g,' ').trim();
+  const slug = value => /^[a-z0-9][a-z0-9_-]{0,149}$/i.test(value);
+  function safeLink(value) {
+    try {
+      const url = new URL(value);
+      if (url.protocol !== 'https:' || url.port || url.username || url.password || url.href.length > 2048 ||
+          !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(url.hostname) || /\.(?:internal|local|localhost)$/i.test(url.hostname)) return '';
+      // Store public job links only, never login or one-time verification links.
+      if (Array.from(url.searchParams.keys()).some(k => /token|password|signature|verification|^code$|^session/i.test(k))) return '';
+      if (/access_token|refresh_token|id_token|code=/i.test(url.hash)) return '';
+      return url.href;
+    } catch { return ''; }
+  }
+  function provider(value) {
+    const url = safeLink(value);
+    if (!url) return {};
+    const {hostname:host,pathname:path} = new URL(url);
+    const parts = path.split('/').filter(Boolean);
+    const [board, second, third] = parts;
+    if (host === 'jobs.worklittle.com' || host === 'api.worklittle.com') {
+      const api = host === 'api.worklittle.com';
+      const company = api ? second : board;
+      const job = api ? parts[3] : (second === 'jobs' || second === 'job') ? third : second;
+      if (api && (board !== 'job-boards' || third !== 'jobs' || parts.length !== 4)) return {};
+      if (!api && parts.length !== (second === 'jobs' || second === 'job' ? 3 : 2)) return {};
+      if (slug(company || '') && slug(job || '')) {
+        return {ats:'worklittle', board:company, externalId:job,
+          endpoint:`https://api.worklittle.com/job-boards/${company}/jobs/${job}`};
+      }
+    }
+    if (slug(board || '') && /^(job-)?boards\.greenhouse\.io$/.test(host) && second === 'jobs' && /^\d+$/.test(third)) {
+      return {ats:'greenhouse', board, externalId:third};
+    }
+    if (slug(board || '') && slug(second || '')) {
+      if (host === 'jobs.lever.co') return {ats:'lever', board, externalId:second};
+      if (host === 'jobs.ashbyhq.com') return {ats:'ashby', board, externalId:second};
+    }
+    if (host.endsWith('.myworkdayjobs.com') && path.includes('/job/')) return {ats:'workday'};
+    return {};
+  }
+  function job(raw) {
+    const url = safeLink(raw.url);
+    if (!url) throw new Error('Use a public HTTPS job link, not a sign-in or verification link.');
+    const {hostname} = new URL(url);
+    const item = {
+      url, title:clean(raw.title).slice(0,220) || 'Job posting',
+      company:clean(raw.company).slice(0,160) || hostname,
+      location:clean(raw.location).slice(0,480), countryCode:clean(raw.countryCode).slice(0,3),
+      postedAt:raw.postedAt, application_deadline:raw.application_deadline || raw.validThrough,
+      catalog:raw.catalog, indexedAt:raw.indexedAt, employment:raw.employment, workplace:raw.workplace,
+      ats:clean(raw.ats), board:clean(raw.board), externalId:clean(raw.externalId),
+      resumeId:clean(raw.resumeId), id:Desk.key(), updated:Date.now(), state:'queued'
+    };
+    const {endpoint, ...metadata} = provider(url);
+    Object.assign(item, metadata);
+    item.identity = endpoint || JobSearch.identity(item);
+    return item;
+  }
+  function chooseResume(person, listing) {
+    if (listing.resumeId) return person.resumes.find(item => item.id === listing.resumeId);
+    const targeted = person.resumes.map(item => ({item, hit:JobSearch.evidence(listing,
+      JobSearch.compile(item.targetTitles.join(', ')),{titleOnly:true})?.rank || 0}));
+    targeted.sort((a,b) => b.hit - a.hit || Number(!!b.item.isDefault) - Number(!!a.item.isDefault));
+    return targeted[0]?.item;
+  }
+  function fields(person) {
+    const p = person.profile;
+    const location = p.location || {};
+    const links = p.links || {};
+    return {
+      name:clean([p.firstName,p.lastName].filter(Boolean).join(' ')),
+      first_name:clean(p.firstName), last_name:clean(p.lastName),
+      email:clean(p.email), phone:clean(p.phone),
+      location:clean(location.display || [location.city,location.state,location.country].filter(Boolean).join(', ')),
+      linkedin_url:clean(links.linkedin), github_url:clean(links.github), website_url:clean(links.portfolio),
+      company:clean(p.currentCompany), title:clean(p.currentTitle), availability:clean(p.availability),
+      years:clean(p.yearsExperience), school:clean(p.education?.school), degree:clean(p.education?.degree)
+    };
+  }
+  function letter(person, item) {
+    const contact = fields(person);
+    const paragraphs = [`Dear ${item.company} hiring team,`,
+      `I’m applying for the ${item.title} position${item.location ? ` in ${item.location}` : ''}.`];
+    const experience = contact.title ? `I currently work as ${contact.title}${contact.company ? ` at ${contact.company}` : ''}.` : '';
+    const skills = (person.profile.skills || []).filter(Boolean).slice(0,4);
+    const background = [experience, skills.length ? `My skills include ${skills.join(', ')}.` : ''].filter(Boolean).join(' ');
+    if (background) paragraphs.push(background);
+    paragraphs.push('I would welcome the opportunity to discuss how my experience could contribute to your team. Thank you for considering my application.',
+      ['Best regards,', contact.name, contact.email, contact.phone].filter(Boolean).join('\n'));
+    return paragraphs.join('\n\n');
+  }
+  const sensitive = /\b(password|passcode|captcha|otp|code sent|verification|authentication|account number|bank account|social security|passport|login|signature|ssn|pin|secret|token)\b/i;
+  const answerKey = label => clean(label).toLowerCase().replace(/[?*:]+$/,'').trim();
+  function known(person, label) {
+    if (sensitive.test(label)) return '';
+    const normalized = answerKey(label);
+    const exact = person.answers.find(item => answerKey(item.question) === normalized);
+    if (exact) return clean(exact.answer);
+    const data = fields(person);
+    const mapping = new Map([
+      ['first name','first_name'], ['last name','last_name'], ['full name','name'], ['email','email'],
+      ['phone','phone'], ['phone number','phone'], ['location','location'], ['current company','company'],
+      ['linkedin','linkedin_url'], ['linkedin profile','linkedin_url'], ['linkedin url','linkedin_url'],
+      ['github','github_url'], ['github url','github_url'], ['website','website_url'], ['portfolio','website_url'],
+      ['current title','title'], ['current role','title'], ['notice period','availability'], ['years of experience','years']
+    ]);
+    return data[mapping.get(normalized)] || '';
+  }
+  function employerUrl(item) {
+    const source = safeLink(item.url);
+    if (!source) return '';
+    const url = new URL(source);
+    if (/^jobs(\.eu)?\.lever\.co$/.test(url.hostname) && /^\/[\w-]+\/[\w-]+\/?$/.test(url.pathname)) {
+      url.pathname = url.pathname.replace(/\/$/,'') + '/apply';
+    } else if (url.hostname === 'jobs.ashbyhq.com' && /^\/[\w-]+\/[\w-]+\/?$/.test(url.pathname)) {
+      url.pathname = url.pathname.replace(/\/$/,'') + '/application';
+    } else if (url.hostname === 'api.worklittle.com' && provider(source).endpoint) {
+      const ref = provider(source);
+      return `https://jobs.worklittle.com/${ref.board}`;
+    }
+    return url.href;
+  }
+  function hint(item) {
+    switch (provider(item.url).ats) {
+      case 'workday': return 'Choose Autofill with Resume if offered. Use your existing employer account, or create one only when you can check your inbox.';
+      case 'greenhouse': return 'Use MyGreenhouse Quick Apply if offered. Review the employer’s questions before you submit.';
+      case 'lever': case 'ashby': return 'Open the application form, choose your résumé first, then check the fields filled by the employer.';
+      default: return 'Open the employer’s form and use browser autofill or your résumé. Return here after the employer confirms submission.';
+    }
+  }
+  async function publicData(url, signal) {
+    const response = await fetch(url, {signal:AbortSignal.any([signal,AbortSignal.timeout(9000)]),
+      credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',cache:'no-store'});
+    if (!response.ok) throw new Error('Listing details unavailable');
+    const data = await response.json();
+    signal.throwIfAborted();
+    return data;
+  }
+  async function questionsFor(item, signal) {
+    const ref = provider(item.url);
+    if (ref.ats !== 'greenhouse') return [];
+    const data = await publicData(`https://boards-api.greenhouse.io/v1/boards/${ref.board}/jobs/${ref.externalId}?questions=true`,signal);
+    if (String(data.id) !== ref.externalId || !Array.isArray(data.questions)) return [];
+    return data.questions.filter(q => q.label && !sensitive.test(q.label) && !/^(first name|last name|email|phone|resume\/cv|cover letter)$/i.test(q.label))
+      .slice(0,30).map(q=>({label:clean(q.label).slice(0,360),required:!!q.required}));
+  }
+  // https://docs.worklittle.com/business/api/public-job-board
+  // Only an exact public board URL can select this adapter. Never use a listing's
+  // arbitrary apply_url, and never send answers to a private or redirected form.
+  function assess(data, ref, person, item, resume) {
+    const job = data.job ?? data.data?.job ?? data.data ?? data;
+    const external = {state:'ready', note:'Complete this form on the employer site.'};
+    const gated = value => value && (value.preview || value.requires_captcha || value.captcha_required ||
+      value.requires_verification || value.verification_required || value.email_verification_required ||
+      value.requires_login || value.requires_account || value.requires_consent || value.consent_required);
+    if (!job || typeof job !== 'object' || job.apply_url ||
+        [data, data.data, job, data.features, data.data?.features, job.features].some(gated)) return external;
+    if (job.accepting_applicants === false || job.open_to_candidates === false || job.public_visible === false ||
+        job.status && !['published','open'].includes(job.status) || Date.parse(job.end_date) < Date.now()) {
+      return {state:'closed',note:'This role is not accepting applications.'};
+    }
+    const org = data.organization ?? data.company ?? job.organization ?? job.company;
+    const company = clean(typeof org === 'string' ? org : org?.name || job.company_name || ref.board);
+    const id = String(job.id || job.public_job_id || job.job_id || '');
+    if (!slug(id) || !job.title || (org?.slug && org.slug !== ref.board) ||
+        ![job.slug,job.public_slug,job.id,job.job_id,job.public_job_id].includes(ref.externalId) ||
+        !Array.isArray(job.application_fields) || !job.application_fields.length) return external;
+    const role = {title:clean(job.title).slice(0,220), company:company.slice(0,160), location:clean(job.location || item.location).slice(0,450)};
+    const values = fields(person);
+    const send = [];
+    const missing = [];
+    for (const field of job.application_fields) {
+      const key = field.builtin || field.id;
+      if (field.kind !== 'builtin' || !['name','phone','email','resume_file','linkedin_url','github_url','website_url'].includes(key)) {
+        return {...external,...role, note:'The employer has additional questions. Complete them on the job site.'};
+      }
+      const value = key === 'resume_file' ? resume?.id : values[key];
+      if (field.required && !value) missing.push(key.replace('_file',''));
+      if (value) send.push(key);
+    }
+    if (!values.first_name || !values.last_name) missing.push('full name');
+    if (!/^\S+@\S+\.\S+$/.test(values.email) || /@example\.(?:org|com|net)$/i.test(values.email)) missing.push('valid email');
+    if (!send.includes('email') || !send.includes('name')) {
+      if (!missing.length) return external;
+    }
+    if (missing.length) return {...role,state:'details',note:`Add ${[...new Set(missing)].join(', ')} to continue.`};
+    if (send.includes('resume_file') && resume.size > 10 * 1024 * 1024) return {...role,state:'details',note:'Choose a résumé of 10 MB or less.'};
+    const spec = {id, board:ref.board, send:[...new Set(send)].sort(), revision:person.settingsRevision,
+      resumeId:send.includes('resume_file') ? resume.id : null,
+      alerts:(data.features ?? job.features)?.similar_job_alerts !== false,
+      jobId:job.job_id || job.public_job_id || null, ...role};
+    return {...role,state:'review', spec, note:'Review the details prepared on this device.'};
+  }
+  async function prepare(person,item,signal) {
+    const ref = provider(item.url);
+    const resume = chooseResume(person,item);
+    const common = {resumeId:resume?.id || item.resumeId || '',preparedAt:Date.now(),spec:null,questions:[]};
+    if (FreshJobs.inspect(item).freshness.closed) return {...common, state:'closed',note:'The listing has closed.'};
+    if (ref.endpoint) {
+      const data = await publicData(ref.endpoint,signal);
+      return {...common,...assess(data,ref,person,item,resume)};
+    }
+    const verified = await FreshJobs.verify(item,signal);
+    signal.throwIfAborted();
+    if (verified.freshness.closed) return {...common,state:'closed',note:'The listing has closed.'};
+    const questions = await questionsFor(item,signal).catch(() => []);
+    signal.throwIfAborted();
+    const note = verified.freshness.changed ? 'The employer updated this role. Review the changes on the job site.' :
+      verified.freshness.live ? 'Listing verified. Finish on the employer site.' : 'Prepared. Check that the job is still open on the employer site.';
+    return {...common, questions, title:verified.title, location:verified.location, state:'ready', note};
+  }
+  function readFile(blob,signal) {
+    return new Promise((resolve,reject) => {
+      signal.throwIfAborted();
+      const reader = new FileReader();
+      const stop = () => reader.abort();
+      signal.addEventListener('abort',stop,{once:true});
+      reader.onloadend = () => signal.removeEventListener('abort',stop);
+      reader.onabort = () => reject(signal.reason);
+      reader.onerror = () => reject(reader.error);
+      reader.onload = () => resolve(reader.result.split(',')[1]);
+      reader.readAsDataURL(blob);
+    });
+  }
+  async function payload(person,item,signal) {
+    const spec = item.spec;
+    const data = fields(person);
+    const body = {};
+    if (spec.alerts) body.similar_job_alerts = false;
+    for (const key of spec.send) {
+      if (key === 'resume_file') {
+        const blob = await Desk.file(person.id,spec.resumeId);
+        if (!blob || !blob.size || blob.size > 10*1024*1024) throw new Error('Select the résumé again.');
+        const content = await readFile(blob,signal);
+        body.resume_file = {filename:blob.name, mime:blob.type, content_base64:content};
+      } else body[key] = data[key];
+    }
+    return JSON.stringify(body);
+  }
+  async function sendApproved(item, body, signal) {
+    const ref = provider(item.url);
+    if (!ref.endpoint || item.state !== 'sending' || !item.approval || item.approval !== JSON.stringify(item.spec)) {
+      throw new Error('Approval missing.');
+    }
+    signal.throwIfAborted();
+    const response = await fetch(`${ref.endpoint}/apply`, {
+      method:'POST', credentials:'omit', redirect:'error', referrerPolicy:'no-referrer',
+      cache:'no-store', headers:{'Content-Type':'application/json'}, body,
+      signal:AbortSignal.any([signal,AbortSignal.timeout(30000)])
+    });
+    const data = await response.json().catch(() => ({}));
+    const receipt = data.application;
+    if (response.status === 201 && typeof receipt?.id === 'string' && receipt.id.trim() &&
+        (!item.spec.jobId || !receipt.job_id || item.spec.jobId === receipt.job_id)) {
+      return {state:'submitted',submittedAt:Date.now(),stage:'applied',receipt:receipt.id.slice(0,180), note:'Receipt from Worklittle'};
+    }
+    const code = data.error?.code || data.code || data.error;
+    if (response.status === 400 && code === 'role_closed') return {state:'closed',note:'No longer accepting applications.'};
+    if (response.status === 400 && code === 'validation_error') return {state:'ready',note:'Check the details on the employer form. The application wasn’t accepted.'};
+    if (response.status === 400 && code === 'duplicate_application') return {state:'check',note:'The employer reports an existing application. Verify before taking any other action.'};
+    throw new Error('No reliable receipt. Check the employer before trying again.');
+  }
+  return {job, safeLink, provider, fields, chooseResume, known, sensitive, letter, employerUrl, hint,
+    assess, prepare, payload, sendApproved};
+})();

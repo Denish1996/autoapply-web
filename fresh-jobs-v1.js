@@ -123,7 +123,7 @@ const FreshJobs = (() => {
     const entry = ref && boards.get(ref.key);
     return entry && Date.now() - entry.at < ttl ? entry : null;
   }
-  async function load(ref, maxAge = ttl) {
+  async function load(ref, maxAge = ttl, signal) {
     if (!ref || !navigator.onLine) return;
     const prior = cached(ref);
     if (prior && Date.now() - prior.at < maxAge) return;
@@ -133,7 +133,7 @@ const FreshJobs = (() => {
       try {
         const response = await fetch(ref.url, {
           credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
-          redirect: 'error', signal: AbortSignal.timeout(6500)
+          redirect: 'error', signal: signal ? AbortSignal.any([signal,AbortSignal.timeout(6500)]) : AbortSignal.timeout(6500)
         });
         if (!response.ok) {
           const seconds = Number(response.headers.get('retry-after'));
@@ -145,6 +145,7 @@ const FreshJobs = (() => {
         if (boards.size > 160) boards.delete(boards.keys().next().value);
         backoff.delete(ref.key);
       } catch {
+        if (signal?.aborted) return;
         backoff.set(ref.key, Math.max(backoff.get(ref.key) || 0, Date.now() + 5 * 60000));
       } finally {
         pending.delete(ref.key);
@@ -189,7 +190,7 @@ const FreshJobs = (() => {
   }
   async function verify(job, signal) {
     signal?.throwIfAborted();
-    const request = load(reference(job), 90000);
+    const request = load(reference(job), 90000, signal);
     if (!signal) await request;
     else {
       let onStop;

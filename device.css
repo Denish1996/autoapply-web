@@ -1,0 +1,147 @@
+/* A compact, accessible queue beside the existing job search. */
+[hidden] {display:none!important}
+body {font-family:system-ui,-apple-system,'Segoe UI',sans-serif}
+body.drawer-open {overflow:hidden}
+.app > aside {min-width:0;overflow:auto}
+.app > main {max-width:1920px;margin:0 auto}
+#view {min-width:0}
+#view:not(:has(.feedgrid)) {max-width:1050px;margin-inline:auto}
+#view h1,.role,.job-panel,.card,.menu .mhd {overflow-wrap:anywhere}
+#view h1,.job-panel h1 {font-weight:600;line-height:1.25}
+main .card h2,.job-panel h2 {font-weight:600}
+:is(a,button,input,summary,select):focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+#view .btn,.job-panel .btn,.taskpanel .btn,.modal .btn {min-height:34px;justify-content:center;line-height:1.35;white-space:normal}
+button:disabled,.online-only[aria-disabled=true] {cursor:not-allowed;opacity:.55}
+.toasts {max-width:calc(100vw - 24px);pointer-events:none}
+.toasts .toast {max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.toasts .toast:nth-last-child(n+3) {display:none}
+.page-head,.section-title,.file-card {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+#view .page-head h1 {margin:0}
+.file-card {margin-bottom:0}
+.file-card>div:first-child {min-width:0;flex:1 1 260px}
+#view .form {margin-block:14px;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr))}
+#view .form label, .modal label {min-width:0;max-width:100%}
+#view form.card>label.f,#view details>label.f {margin:14px 0}
+.form input,.modal label input {min-width:0}
+#resumeForm .check {display:flex;align-items:center;gap:7px;margin:12px 0}
+#resumeForm .check input {width:auto;accent-color:var(--accent)}
+.linked-fields {margin-top:16px;grid-template-columns:repeat(2,minmax(0,1fr))}
+label input[type=file] {max-width:100%;overflow:hidden}
+input[type=file]::file-selector-button {background:var(--chip);border:0;border-radius:6px;color:var(--ink);padding:7px 10px;font:inherit;margin-right:10px;cursor:pointer}
+.saved-answer {display:grid;gap:10px;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;align-items:start;border-top:1px solid var(--line);padding-top:14px;margin-top:14px}
+.saved-answer .btn {margin-top:22px}
+.save-actions {margin-top:14px}
+#previousAccount summary,.job-panel summary {cursor:pointer;font-weight:550;color:var(--accent);padding:8px 0}
+#importStatus {display:grid;gap:10px}
+.run-card {margin:0 0 20px;border-color:color-mix(in srgb,var(--accent) 30%,var(--line))}
+.queue-progress strong {font-weight:600;display:inline-flex;gap:9px;align-items:center;font-size:15px}
+.queue-progress .run-info {margin:4px 0;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.queue-progress progress {appearance:none;width:100%;height:7px;border:0;display:block;background:var(--chip);border-radius:12px;overflow:hidden;margin:12px 0 6px;accent-color:var(--accent)}
+.queue-progress progress::-webkit-progress-bar {background:var(--chip)}
+.queue-progress progress::-webkit-progress-value {background:var(--accent);border-radius:12px;transition:width .18s ease-out}
+.queue-progress progress::-moz-progress-bar {background:var(--accent);border-radius:12px}
+.run-count {display:flex;justify-content:space-between;gap:6px;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.run-count span:last-child {color:var(--good);font-weight:600}
+.run-dot {height:9px;width:9px;background:var(--accent);border-radius:50%;box-shadow:0 0 0 4px var(--accent-soft);margin-left:3px;animation:running 1.6s ease-in-out infinite}
+@keyframes running {50%{box-shadow:0 0 0 6px var(--accent-soft)}}
+#device-panel {width:min(406px,calc(100vw - 28px));bottom:max(14px,env(safe-area-inset-bottom));right:14px;z-index:17}
+#device-panel .card {box-shadow:0 8px 34px rgba(18,30,60,.15);padding:13px 16px}
+body.has-progress main {padding-bottom:202px}
+.tracker-rows {padding:0 18px}
+.device-row {display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:12px;padding:16px 0;align-items:center}
+.device-row + .device-row {border-top:1px solid var(--line)}
+.device-row .role {min-width:0}
+.device-row .row-note {font-size:12.5px;margin-top:4px}
+.role-name {border:0;background:transparent;color:var(--ink);text-align:left;font:inherit;font-size:15px;font-weight:600;cursor:pointer;padding:0;overflow-wrap:anywhere}
+.role-name:hover {color:var(--accent);text-decoration:underline}
+.device-row .chip {white-space:nowrap}
+.device-row .methods {justify-content:flex-end}
+.tracker-tabs,.reminder {margin-bottom:16px}
+.reminder p {margin-bottom:0}
+.job-panel {height:100dvh;overscroll-behavior:contain;padding:0 24px 40px}
+.drawer-head {position:sticky;top:0;background:var(--panel);padding-block:14px;z-index:1;gap:6px}
+.drawer-head .btn {padding:6px}
+.job-panel h2 {margin:0}
+.original-link {display:inline-block;text-decoration:none;font-size:13px;margin:7px 0 12px}
+.original-link:hover {text-decoration:underline}
+.status-note,.fine,.job-panel .muted {font-size:13px;color:var(--muted)}
+.status-note {margin:0 0 12px}
+.handoff {padding:16px;border:1px solid color-mix(in srgb,var(--accent) 15%,var(--line));border-radius:14px;background:color-mix(in srgb,var(--panel) 35%,var(--accent-soft));margin:0 0 20px}
+.handoff p {margin:6px 0 12px;font-size:13.5px}
+.handoff .steps {margin:10px 0}
+.handoff .fine {line-height:1.5}
+.handoff .btn.ghost {padding:5px 0;color:var(--accent)}
+.handoff dl {display:grid;grid-template-columns:1fr 2fr;gap:4px 8px}
+.handoff dt {color:var(--muted)}
+.handoff dd {margin:0}
+.attachment label {min-width:0;flex:1 1 180px}
+.attachment label select {min-width:0}
+.attachment {align-items:flex-end;margin-block:12px}
+.copy-set {margin:8px 0 16px}
+.copy-row {display:flex;justify-content:space-between;gap:8px;align-items:center;border-top:1px solid var(--line);padding:8px 0}
+.copy-row>div {min-width:0}
+.copy-value {white-space:pre-line;user-select:all}
+.copy-row button {flex:none}
+.drawer-foot {margin:14px 0;padding-top:16px;border-top:1px solid var(--line)}
+.offline-note {border-radius:8px;padding:10px;background:var(--warn-soft);color:var(--warn)}
+.modal {max-height:90dvh;overflow-y:auto;min-width:0}
+#fside p {font-size:13px}
+#fside .shead {display:flex;justify-content:space-between;align-items:center}
+#fside .pillbtn {white-space:normal;overflow-wrap:anywhere}
+#fside {height:auto;min-height:0;max-height:calc(100dvh - 42px);overflow:auto}
+.feedmain .leftpill {padding:0;border:0;background:none;box-shadow:none;margin-top:14px}
+.feedmain .index-row .listing-actions .tbtn {justify-content:center}
+.feedmain .index-row .listing-actions .tbtn.send .ico {transform:rotate(40deg);width:14px;height:14px}
+@media(max-width:1150px){#fside {display:none}}
+@media(max-width:1000px){
+ .device-row {grid-template-columns:36px minmax(0,1fr);align-items:start}
+ .device-row .methods {grid-column:1/-1}
+ .device-row .methods select {max-width:100%}
+}
+@media(max-width:800px){
+ .app {grid-template-rows:auto 1fr}
+ .app > aside {display:grid;grid-template-columns:1fr auto;align-items:center;gap:10px 4px;border:0;border-bottom:1px solid var(--line);padding:10px 12px;overflow:visible}
+ .app > aside .brand {font-size:16px;padding:0;gap:8px}
+ .app > aside .me {padding:0;border:0;max-width:44vw;justify-self:end;gap:7px}
+ .app > aside .me small {display:none}
+ .app > aside .me select {font-size:13px;max-width:30vw;text-overflow:ellipsis}
+ .app > aside .avatar {height:32px;width:32px;font-size:12px}
+ .app > aside nav {grid-column:1/-1;justify-items:stretch;grid-template-columns:repeat(6,minmax(0,1fr));overflow:visible;gap:1px}
+ .app > aside nav button {height:48px;font-size:11px;padding:5px 1px;justify-content:center;gap:4px}
+ .app > aside nav .n {top:1px;right:1px;font-size:10px;background:var(--panel);padding:1px 3px;border-radius:8px}
+ .app > aside nav .ic {height:18px;width:18px}
+ .app > aside nav .ico {height:18px;width:18px}
+ #view .btn,.job-panel .btn {min-height:38px}
+ #view:not(:has(.feedgrid)) input,#view:not(:has(.feedgrid)) textarea,#view:not(:has(.feedgrid)) select,.modal input {font-size:16px}
+ .saved-answer {grid-template-columns:1fr;gap:6px}
+ .saved-answer .btn {justify-self:end;margin-top:0}
+ .job-panel {padding:0 16px 36px}
+}
+@media(max-width:465px){
+ .app > aside nav {grid-template-columns:.8fr .9fr 1.45fr .95fr 1.1fr .85fr}
+ .app > aside nav button {font-size:10.5px}
+ .app>main {padding:18px 14px 100px}
+ .tracker-rows {padding:0 12px}
+ .device-row {gap:9px}
+ .device-row .methods {gap:6px}
+ .page-head {margin-bottom:8px}
+ .page-head .row {gap:6px}
+ .run-card,.handoff {padding:13px}
+ .tracker-tabs {gap:6px}
+ .queue-progress strong {font-size:14px}
+ .queue-progress .row {gap:5px}
+ .taskpanel .btn {padding:4px 7px}
+ .linked-fields {grid-template-columns:minmax(0,1fr)}
+ .pipe {grid-template-columns:repeat(3,minmax(0,1fr))}
+ .toasts {width:calc(100vw - 28px)}
+ .form .wide {grid-column:1/-1}
+}
+@media(max-width:360px){
+ .app > aside {padding:9px 6px}
+ .app > aside nav button {font-size:9.5px}
+ .app>main {padding-inline:10px}
+ .pstep {padding:8px}
+ #device-panel .card {padding:10px}
+ .queue-progress strong {font-size:13px}
+}
+@media(prefers-reduced-motion:reduce){.run-dot {animation:none} .queue-progress progress::-webkit-progress-value {transition:none}}
