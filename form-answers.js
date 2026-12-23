@@ -82,15 +82,16 @@ const FormAnswers = (() => {
     country:'country','country-name':'country',organization:'company','organization-title':'title'};
   const patterns = [
     ['preferred',/^(?:preferred|chosen)(?: first)? name$|^(?:nick ?name|name you go by|what name do you (?:prefer|go by).*|what (?:would|should) (?:you like us to|we) call you|(?:is there a |the )?name you(?:'d| would) prefer (?:us to use|to be called))$/],
-    ['first',/^(?:legal |your |candidate )?(?:first|given|fore)[ -]?names?(?: \(legal\))?$/],
-    ['last',/^(?:legal |your |candidate )?(?:last|family|sur)[ -]?names?(?: \(legal\))?$/],
+    ['first',/^(?:legal |your |candidate )?(?:first|given|fore)[ -]?name(?:s|\(s\))?(?: \(legal\))?$/],
+    ['last',/^(?:legal |your |candidate )?(?:last|family|sur)[ -]?name(?:s|\(s\))?(?: \(legal\))?$/],
     ['full',/^(?:your |candidate |applicant )?(?:full |legal |full legal |complete )?name$|^first (?:and|&) last name$|^name \(first (?:and|&) last\)$/],
     ['email',/^(?:your |confirm |verify |re-?enter |contact |primary |personal )*(?:your )?e-?mail(?: address)?(?: confirmation)?$/],
     ['phone',/^(?:your |primary |contact |mobile |cell |home |daytime |best )*(?:phone|telephone|mobile|cell)(?: ?phone)?(?: number| no)?$/],
+    ['phoneType',/^(?:phone (?:device |number )?type|type of phone(?: number)?|phone device)$/],
     ['postal',/^(?:zip|postal|post)[ /]*(?:code)?(?: ?(?:\/|or) ?(?:zip|postal)(?: code)?)?$/],
     ['address',/^(?:street|home|mailing|current)? ?address(?: line)?(?: 1)?$|^street(?: name)?$/],
     ['state',/^(?:state|province|region)(?: ?(?:\/|or|,) ?(?:state|province|territory|region))*$|^(?:please )?(?:select |enter |provide |what is )?(?:your )?(?:current )?(?:state|province)(?: ?(?:\/|or) ?(?:state|province|territory|region))* (?:of residence|(?:do|are) you (?:currently )?(?:live|reside|based|located|living|residing)(?: in)?)$|^(?:what|which|in which) (?:state|province)(?: ?(?:\/|or) ?(?:state|province|territory|region))* (?:do|are) you (?:currently )?(?:live|reside|based|located|living|residing)(?: in)?$/],
-    ['country',/^(?:please )?(?:select |enter |provide |what is )?(?:your )?(?:current |home )?country(?:\/region)?(?: of residence| name)?$|^(?:what|which|in which) country (?:do|are) you (?:currently )?(?:live|reside|based|located|living|residing).*$/],
+    ['country',/^(?:please )?(?:select |enter |provide |what is )?(?:your )?(?:current |home )?country(?:\/region)?(?: of residence| name)?$|^(?:country phone code|phone country(?: code)?)$|^(?:what|which|in which) country (?:do|are) you (?:currently )?(?:live|reside|based|located|living|residing).*$/],
     ['city',/^(?:current |home )?(?:city|town)$/],
     ['place',/^(?:current |your |home )?location(?: \(city\))?$|^where are you (?:currently )?(?:located|based|living)$|^(?:current )?city(?:,| ?\/ ?| and ) ?(?:state|province|country).*$|^what (?:is your|city).*(?:current location|live in|based in|located in)$/],
     ['linkedin',/^(?:your )?linked ?in(?: ?(?:profile|url|link|page|account|username))*$/],
@@ -117,7 +118,7 @@ const FormAnswers = (() => {
     const text = value => value == null ? '' : tidy(value);
     const place = [at.city,at.state,at.country].filter(Boolean).join(', ');
     return {first:text(p.firstName),last:text(p.lastName),full:text([p.firstName,p.lastName].filter(Boolean).join(' ')),
-      preferred:text(p.preferredName),email:text(p.email),phone:text(p.phone),postal:text(at.postalCode),address:text(at.address),
+      preferred:text(p.preferredName),email:text(p.email),phone:text(p.phone),phoneType:text(p.phone) && 'Mobile',postal:text(at.postalCode),address:text(at.address),
       city:text(at.city),state:text(at.state),country:text(at.country),place:text(at.display || place),
       linkedin:text(links.linkedin),github:text(links.github),site:text(links.portfolio),company:text(p.currentCompany),
       title:text(p.currentTitle),years:text(p.yearsExperience),salary:text(p.salaryExpectation),heard:text(p.howDidYouHear),
@@ -137,6 +138,7 @@ const FormAnswers = (() => {
       const short = Object.keys(regions).find(id=>regions[id].toLowerCase() === value.toLowerCase());
       if (short) options.push(short);
     }
+    if (type === 'phoneType') options.push('Cell','Cellular','Mobile Phone','Cell Phone','Personal Cell','Personal Mobile');
     if (type === 'country') {
       const code = JobCountries.resolve(value);
       if (code) options.push(JobCountries.label(code));
@@ -241,10 +243,10 @@ const FormAnswers = (() => {
         (consentVerb.test(label) || options.length === 1 && consentVerb.test(options[0]))) {
       return {value:'Yes',wants:['I agree','Agree','I accept','Accept','I consent','I confirm','I acknowledge','I have read and agree','Yes'],type:'consent'};
     }
-    if (choice && screen.eeo === 'decline' && eeoTopic.test(label) && !/\baccommodat\w*/i.test(label)) {
+    if (choice && screen.eeo === 'decline' && (eeoTopic.test(label) || options.filter(option=>eeoTopic.test(option)).length > 1) && !/\baccommodat\w*/i.test(label)) {
       const hits = options.filter(option=>declines.test(option));
       if (hits.length === 1) return {value:hits[0],wants:[hits[0]],type:'eeo'};
-      if (!options.length && field.kind === 'combo') return {value:'Prefer not to say',type:'eeo',wants:['I don\'t wish to answer','I do not want to answer','Decline to self-identify','Decline To Self Identify','Prefer not to say','I prefer not to say','I prefer not to answer']};
+      if (!options.length && field.kind === 'combo') return {value:'Prefer not to say',type:'eeo',wants:['I don\'t wish to answer','I do not wish to answer','I do not want to answer','Decline to self-identify','Decline To Self Identify','Prefer not to say','I prefer not to say','I prefer not to answer']};
     }
     const past = pastEmployer(person,label,item);
     return past ? {value:past,wants:[past],type:'past'} : null;
@@ -277,6 +279,11 @@ const FormAnswers = (() => {
     if (!label) return {skip:'unknown'};
     const settled = standing(person,field,label,item);
     if (settled) return settled;
+    // The date beside a signature is the day the form is filled in.
+    if (field.type === 'date' && /^(?:date|today(?:['’]?s)? date|date signed|signature date|date of signature)$/i.test(label.replace(/[.:]+$/,''))) {
+      const today = isoDay(new Date());
+      return {value:today,wants:[today],type:'today'};
+    }
     if (sensitive.test(label) || personal.test(label)) return {skip:'yours'};
     if (scoped.test(label) || /\b(?:authori[sz]ed|entitled|right) to work|\bwork (?:authori[sz]ation|permit)|\b(?:entitled|eligible|able|authori[sz]ed) to (?:legally )?work\b/i.test(label)) {
       const value = eligibility(person,label,item);

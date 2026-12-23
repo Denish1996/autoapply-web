@@ -267,3 +267,6 @@ kbd { font:12px/1 ui-monospace,Consolas,monospace; background:var(--chip); borde
 #device-panel .idle strong { font-size:13.5px; }
 #device-panel .idle .btn { border-radius:999px; }
 body.has-progress:has(#device-panel .idle) main { padding-bottom:110px; }
+.facts { display:grid; grid-template-columns:max-content 1fr; gap:6px 16px; margin:12px 0; }
+.facts dt { color:var(--muted); }
+.facts dd { margin:0; }

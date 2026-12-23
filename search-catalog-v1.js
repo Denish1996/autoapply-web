@@ -79,7 +79,7 @@ const CareerIndex = (() => {
       session.notify();
     };
     try {
-      worker ||= new Worker('./career-index-v1.js?v=6');
+      worker ||= new Worker('./career-index-v1.js?v=7');
       timer = setTimeout(fail,30000);
       worker.onerror = fail;
       worker.onmessage = async event => {

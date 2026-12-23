@@ -50,7 +50,7 @@ const Account = (() => {
       <h2>Set it up once.<br>Apply in one click.</h2>
       <ul><li>${ICON.search}<span><b>Recent postings</b> from employers’ own career sites, by country and keyword.</span></li>
         <li>${ICON.queue}<span><b>1-click jobs are sent for you</b> with the right résumé, your answers and a letter for that job.</span></li>
-        <li>${ICON.check}<span><b>Other employers’ forms</b> are filled by one button in your bookmarks.</span></li></ul>
+        <li>${ICON.check}<span><b>Other employers’ forms</b> are filled in for you on their own page.</span></li></ul>
       <p>${ICON.lock} Your résumé and answers stay in your browser.</p></section>${card}</div>`;
   }
   function show(mode = 'login', email = '', notice = '') {

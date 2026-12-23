@@ -102,11 +102,14 @@ function closeDrawer() {
   document.body.classList.remove('drawer-open');
   paintProgress();
 }
+/** Shown once the applicant can actually install it, or already has. Admins see it before that. */
+const extensionOffered = () => Extension.connected() || !!Extension.listing || S.account?.role === 'admin';
 function renderMenu() {
   if (!S.user) return;
   const admin = S.account?.role === 'admin';
   $('#menuHead').innerHTML = `<b>${esc(fullName(S.user))}${admin ? ' <span class="chip matched">Admin</span>' : ''}</b><small>${esc(S.account?.email || '')}</small>`;
-  const links = admin ? [...menuTabs,['family',ICON.profile,'Family & access']] : menuTabs;
+  const links = [...menuTabs.slice(0,3),...(extensionOffered() ? [['extension',ICON.plug,'Browser extension']] : []),...menuTabs.slice(3),
+    ...(admin ? [['family',ICON.profile,'Family & access']] : [])];
   $('#menuNav').innerHTML = links.map(([id,ic,name]) => `<button class="mitem ${S.tab === id ? 'on' : ''}" data-tab="${id}"><span class="mic">${ic}</span>${name}</button>`).join('');
   $('#acct').innerHTML = `<button class="btn sm" data-do="signOut">Sign out</button>`;
 }
@@ -135,7 +138,7 @@ function render() {
   paintProgress();
 }
 function visit(tab) {
-  if (!S.account || !VIEWS[tab] || tab === 'family' && S.account.role !== 'admin') return;
+  if (!S.account || !VIEWS[tab] || tab === 'family' && S.account.role !== 'admin' || tab === 'extension' && !extensionOffered()) return;
   closeMenu();
   closeDrawer();
   S.tab = tab;
@@ -157,7 +160,7 @@ function showPerson(person) {
   S.dismissed = false;
   const prior = store.get(Desk.pref(`tab.${person.id}`));
   const newApplicant = !person.setupDone && !person.profile.firstName && !person.jobs.length && !person.resumes.length;
-  S.tab = VIEWS[prior] && (prior !== 'family' || S.account?.role === 'admin') ? prior : newApplicant ? 'setup' : 'jobs';
+  S.tab = VIEWS[prior] && (!['family','extension'].includes(prior) || S.account?.role === 'admin') ? prior : newApplicant ? 'setup' : 'jobs';
   DeviceQueue.attach(person.id);
   listPeople().catch(fail);
   render();
@@ -184,7 +187,7 @@ function updateState(person) {
     const last = previous.jobs.find(job => job.id === S.drawer);
     const now = byId(S.drawer);
     if (!now) closeDrawer();
-    else if (now.state !== last?.state || now.resumeId !== last?.resumeId || now.note !== last?.note ||
+    else if (now.state !== last?.state || now.resumeId !== last?.resumeId || now.note !== last?.note || now.parked !== last?.parked ||
         now.needs?.length !== last?.needs?.length || now.letterOverride !== last?.letterOverride || now.descriptionOverride !== last?.descriptionOverride ||
         previous.stopped !== person.stopped || previous.settingsRevision !== person.settingsRevision) openJob(now.id,false);
   }
@@ -258,12 +261,14 @@ actions.resume = () => DeviceQueue.resume();
 actions.dismiss = () => { S.dismissed = true; paintProgress(); };
 function progressView(status, compact=false) {
   const {busy,current,need,processed,total,sent,heading,stopped,offline} = status;
+  const paused = !DeviceQueue.usable();
+  const step = current && Extension.status(current.id);
   const label = stopped ? 'Press Resume to continue.' : offline && busy.length ? 'Saved. We’ll resume when you’re back online.' :
-    document.hidden && busy.length ? 'Saved. Return to this tab to continue.' : current ? `${current.title} · ${current.company}` : need ? `${need} waiting for your next step` : 'No pending steps';
+    paused && busy.length ? 'Saved. Return to this tab to continue.' : current ? `${step ? `${step} ` : ''}${current.title} · ${current.company}` : need ? `${need} waiting for your next step` : 'No pending steps';
   if (compact && !stopped && !busy.length) return `<section class="queue-progress floating card idle" aria-label="Application progress"><div class="row">
     <strong>${need} ${need === 1 ? 'application' : 'applications'} ready for you</strong><span class="spacer"></span>${tabButton('queue','View')}${button('dismiss','Dismiss','ghost')}</div></section>`;
   return `<section class="queue-progress ${compact?'floating card':''}" aria-label="Application progress">
-    <div class="row"><strong>${!stopped && busy.length && !offline && !document.hidden ? '<i class="run-dot"></i>' : ''}${heading}</strong>
+    <div class="row"><strong>${!stopped && busy.length && !offline && !paused ? '<i class="run-dot"></i>' : ''}${heading}</strong>
       <span class="spacer"></span>${compact ? tabButton('queue','Queue') : ''}
       ${stopped ? button('resume','Resume','primary') : busy.length ? button('stop','Stop','danger') : ''}
       ${compact && !busy.length ? button('dismiss','Dismiss','ghost') : ''}</div>

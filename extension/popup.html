@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AutoApply</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<header><img src="icons/icon-48.png" alt="" width="28" height="28"><h1>AutoApply</h1><small id="version"></small></header>
+<main>
+  <section id="welcome" hidden>
+    <h2>It’s installed</h2>
+    <p>Open AutoApply, sign in and press <b>Apply</b> on a job. The employer’s form opens in a background tab, gets filled in and is sent. You are asked only when something needs you.</p>
+  </section>
+  <section id="open"><h2>Open applications</h2><div id="runs"></div></section>
+  <section>
+    <h2>Permissions</h2>
+    <label class="option"><input type="checkbox" id="everywhere"><span>All employer career sites<small>Some employers host the form on their own website. Without this, AutoApply works on the common hiring systems only.</small></span></label>
+    <label class="option"><input type="checkbox" id="gmail"><span>Read verification codes from Gmail<small>Only while a form waits for a code. It checks the subject and preview of unread inbox emails for the address you apply with. Nothing is saved or sent anywhere.</small></span></label>
+    <p id="problem" role="alert" hidden></p>
+  </section>
+</main>
+<footer><button id="site" class="main" type="button">Open AutoApply</button><a href="https://denish1996.github.io/autoapply-web/extension-privacy.html" target="_blank" rel="noopener">Privacy</a></footer>
+<script src="popup.js"></script>
+</body>
+</html>

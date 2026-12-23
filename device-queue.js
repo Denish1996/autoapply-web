@@ -3,17 +3,21 @@ const DeviceQueue = (() => {
   const work = new Set(['queued','preparing','approved','sending']);
   const waiting = new Set(['ready','details','review','verify','check','opened','signin']);
   const uncertain = 'The connection ended before a receipt arrived. Check with the employer. This job will not be sent again automatically.';
-  const usable = () => navigator.onLine && document.visibilityState === 'visible';
+  const extension = () => typeof Extension !== 'undefined' && Extension.connected();
+  // A hidden tab is slowed down too much to rely on, unless the extension keeps time for it.
+  const usable = () => navigator.onLine && (document.visibilityState === 'visible' || extension());
   const jobsFor = person => person.jobs.filter(j => work.has(j.state) || waiting.has(j.state));
   const sameDay = at => at && new Date(at).toDateString() === new Date().toDateString();
   // Applications AutoApply sent itself today, including any without a receipt yet.
   const sentToday = person => person.jobs.filter(j => (['sending','check'].includes(j.state) || j.state === 'submitted' && j.receipt) &&
     sameDay(j.sentAt || j.submittedAt)).length;
   const direct = item => !!ApplicationKit.direct(item);
+  const oneClick = item => direct(item) || typeof Extension !== 'undefined' && Extension.covers(item);
   const touched = (item, changes) => Object.assign(item,changes,{updated:Date.now()});
   let owner;
   let active;
   let timer;
+  let turn = 0;
   let unavailable = false;
   let cancelled = false;
   let retryMs = 3000;
@@ -24,15 +28,20 @@ const DeviceQueue = (() => {
   function guard(run) {
     if (!valid(run)) throw new DOMException('Paused','AbortError');
   }
+  const pause = ms => extension() ? Extension.wait(ms) : new Promise(resolve => setTimeout(resolve,ms));
   function cancel() {
     clearTimeout(timer);
+    turn++;
     active?.controller.abort();
     changed();
   }
   function wake(wait = 0) {
     clearTimeout(timer);
+    const mine = ++turn;
     if (owner && !cancelled && usable() && Desk.current() === owner) {
-      timer = setTimeout(() => pump().catch(failed),wait);
+      const go = () => { if (mine === turn) pump().catch(failed); };
+      if (document.hidden && extension()) Extension.wait(wait).then(go);
+      else timer = setTimeout(go,wait);
     }
     changed();
   }
@@ -63,7 +72,7 @@ const DeviceQueue = (() => {
     await Desk.change(id,person => {
       person.stopped = true;
       for (const item of person.jobs) {
-        if (item.state === 'preparing') touched(item,{state:'queued'});
+        if (item.state === 'preparing') touched(item,{state:'queued',note:''});
         if (item.state === 'approved') touched(item,{state:'review',approval:null,note:'Stopped. Review before sending.'});
         if (item.state === 'sending') touched(item,{state:'check',approval:null,note:uncertain});
       }
@@ -99,7 +108,7 @@ const DeviceQueue = (() => {
       const next = ApplicationKit.job(row);
       const prior = person.jobs.find(j => j.identity === next.identity);
       if (prior) {
-        if (auto && direct(prior) && !prior.auto) {
+        if (auto && oneClick(prior) && !prior.auto) {
           prior.auto = true;
           if (['ready','review'].includes(prior.state) && !prior.refused) {
             touched(prior,{state:'queued',approval:null,spec:null,note:''});
@@ -110,7 +119,7 @@ const DeviceQueue = (() => {
         continue;
       }
       if (person.jobs.filter(j=>work.has(j.state)).length >= 100) throw new Error('Finish the current batch before adding more than 100 jobs.');
-      if (auto && direct(next)) next.auto = true;
+      if (auto && oneClick(next)) next.auto = true;
       if (pilot) next.pilot = Date.now();
       person.jobs.push(next);
       person.batch.push(next.id);
@@ -135,6 +144,20 @@ const DeviceQueue = (() => {
     } else message('Already tracked','No duplicate was added.');
     wake();
     return selected[0]?.id;
+  }
+  /** Puts jobs that were left for the applicant back in line for one-click applying. */
+  async function retry(ids) {
+    const id = owner;
+    await Desk.change(id,person => {
+      if (id !== owner || Desk.current() !== id) throw new Error('Profile changed. Check the selected person.');
+      if (!person.jobs.some(j => work.has(j.state))) person.batch = [];
+      for (const item of person.jobs) {
+        if (!ids.includes(item.id) || !['ready','opened','signin','verify'].includes(item.state)) continue;
+        touched(item,{state:'queued',auto:true,refused:false,parked:null,attempt:null,approval:null,spec:null,tries:0,note:''});
+        track(person,item);
+      }
+    });
+    if (id === owner) wake();
   }
   function edit(id, callback) {
     const personId = owner;
@@ -213,7 +236,7 @@ const DeviceQueue = (() => {
     const stopped = person.stopped || cancelled;
     const offline = !navigator.onLine || unavailable;
     const heading = stopped ? 'Queue stopped' : !busy.length ? need ? 'Ready for you' : 'Queue complete' :
-      offline ? 'Paused · offline' : document.hidden ? 'Paused · tab hidden' : current.state === 'sending' ? 'Sending application' : 'Preparing applications';
+      offline ? 'Paused · offline' : !usable() ? 'Paused · tab hidden' : current.state === 'sending' ? 'Sending application' : 'Preparing applications';
     return {all, busy, current, need, sent, processed, total:batch.length, heading, stopped, offline};
   }
   async function process(run,person,item) {
@@ -268,6 +291,19 @@ const DeviceQueue = (() => {
       }
     }
     guard(run);
+    // No public application API. The extension fills in the employer's own form instead.
+    if (!approval && result.state === 'ready' && item.auto && claimed.oneClick === true && !item.refused && oneClick(item) && typeof Extension !== 'undefined' && Extension.covers(item)) {
+      const room = sentToday(claimed) < claimed.search.dailyCap;
+      const opened = await update(current => {
+        if (!stillMine(current)) return false;
+        touched(current,{...result,approval:null,...(room ? {state:'preparing',note:'Opening the employer’s form…'} : {state:'review',capped:true,attempt:null,
+          note:`Your daily limit of ${claimed.search.dailyCap} is reached. This one goes out when there is room again.`})});
+      });
+      if (!opened || !room) return;
+      await Extension.apply(opened,opened.jobs.find(j => j.id === item.id),signal);
+      run.wait = 1200;
+      return;
+    }
     if (!body) {
       if (approval && !sender && result.state === 'review') result.note = 'Check the current details, daily limit and employer before approving again.';
       await update(current => {
@@ -373,7 +409,7 @@ const DeviceQueue = (() => {
       guard(run);
       // Yield to Stop and navigation, and stay below public board rate limits.
       if (run.wait) break;
-      await new Promise(resolve => setTimeout(resolve,100));
+      await pause(100);
     }
     if (valid(run) && count && !run.wait) {
       const status = counts(person);
@@ -406,10 +442,10 @@ const DeviceQueue = (() => {
   }
   window.addEventListener('pagehide',cancel);
   window.addEventListener('offline',cancel);
-  document.addEventListener('visibilitychange',() => document.hidden ? cancel() : wake());
+  document.addEventListener('visibilitychange',() => usable() ? wake() : cancel());
   window.addEventListener('online',()=>wake());
   window.addEventListener('pageshow',()=>wake());
   window.addEventListener('storage',() => { if (owner !== Desk.current()) cancel(); });
-  return {work,waiting,usable,jobsFor,sentToday,attach,detach,stop,resume,sync,enqueue,add,edit,answer,approve,
+  return {work,waiting,usable,jobsFor,sentToday,attach,detach,stop,resume,sync,enqueue,add,retry,edit,answer,approve,
     invalidate,counts,recover,cancel,wake};
 })();

@@ -76,7 +76,7 @@ const ApplicantSetup = (() => {
         <section class="card"><div class="setup-step">4 · Applying</div><h2>How AutoApply applies</h2>
           <div class="checks">${automationChecks(person,['oneClick','autoSubmit'],true)}</div>
           <h2>New employer accounts</h2>
-          <p class="muted">Some employers need an account. The bookmark button fills their sign-up page with your application email and this password.</p>
+          <p class="muted">Some employers need an account. AutoApply fills their sign-up page with your application email and this password.</p>
           <div class="form"><label class="f"><span>Password for employer accounts</span><input type="password" name="employerPassword" maxlength="72" autocomplete="new-password" placeholder="Not saved"><small id="vaultState">Leave blank to keep it unchanged.</small></label></div>
           <p class="muted">Encrypted in this browser only and never in backups. If one employer has a data breach, change it everywhere you used it. Many employers require 8 or more characters with upper and lower case, a number and a symbol.</p>
           <button type="button" class="btn sm ghost" id="dropVault" hidden>Remove saved password</button>

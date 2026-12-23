@@ -19,6 +19,8 @@ const statusChip = state => `<span class="chip ${state === 'submitted' ? 'submit
 const roleButton = item => `<button class="role-name" data-do="open" data-job="${esc(item.id)}">${esc(item.title)}</button>`;
 const labels = {ready:'Apply',signin:'Continue sign-in',opened:'Did you submit?',review:'Review & send',verify:'Verify now',
   check:'Check status',details:'Add details',closed:'Details',submitted:'View details'};
+/** Prepared jobs that one press would send. */
+const canApplyNow = item => item.state === 'ready' && !item.refused && ApplicationKit.oneClick(item);
 const quietDays = item => item.state === 'submitted' && (item.stage || 'applied') === 'applied' && item.submittedAt
   ? Math.floor((Date.now() - item.submittedAt) / 86400000) : 0;
 function trackedRow(item) {
@@ -27,12 +29,15 @@ function trackedRow(item) {
   const name = item.state === 'details' && item.needs?.length ? item.needs.length === 1 ? 'Answer 1 question' : `Answer ${item.needs.length} questions` :
     item.capped ? 'Details' : labels[item.state] || 'Details';
   const controls = [button('open',name,DeviceQueue.waiting.has(item.state) ? 'primary' : '',item.id)];
+  if (item.parked && Extension.connected()) controls[0] = button('showTab','Show tab','primary',item.id);
+  else if (item.state === 'ready' && item.refused && Extension.covers(item)) controls[0] = button('open','Details','',item.id);
+  else if (item.state === 'ready' && ApplicationKit.oneClick(item) && !item.refused) controls[0] = button('applyNow','Apply','primary',item.id);
   if (['queued','ready','details','preparing','review'].includes(item.state)) controls.unshift(button('remove','Remove','ghost',item.id));
   if (complete) controls.unshift(stageSelect(item));
   return `<article class="device-row">${logoFor(item.company)}
     <div class="role"><div class="row">${roleButton(item)}${statusChip(item.state)}</div>
       <div class="jm">${[item.company,item.location].filter(Boolean).map(esc).join(' · ')}</div>
-      <div class="muted row-note">${complete ? `${esc(item.receipt ? 'Sent by AutoApply' : item.imported ? 'Imported' : 'Marked by you')} · ${esc(displayDate(item.submittedAt))}${quiet >= 14 ? ` · No update in ${quiet} days. Consider a follow-up.` : ''}` : esc(item.note)}${item.notes ? ` · <em>${esc(item.notes.slice(0,90))}</em>` : ''}</div></div>
+      <div class="muted row-note">${complete ? `${esc(item.receipt ? 'Sent by AutoApply' : item.imported ? 'Imported' : 'Marked by you')} · ${esc(displayDate(item.submittedAt))}${quiet >= 14 ? ` · No update in ${quiet} days. Consider a follow-up.` : ''}` : esc(Extension.status(item.id) || item.note)}${item.notes ? ` · <em>${esc(item.notes.slice(0,90))}</em>` : ''}</div></div>
     <div class="row methods">${controls.join('')}</div></article>`;
 }
 const quickMail = () => {
@@ -53,7 +58,8 @@ function setTracker(tab,v) {
   const title = {queue:'Queue',questions:'For you',mail:'Verification email',applications:'Applications'}[tab];
   const active = 'Notification' in window && Notification.permission === 'granted' && store.get(Desk.pref('alerts')) === 'on';
   const info = {
-    queue:'Applications run while this page is open. Close it or go offline and they resume when you return.',
+    queue:Extension.connected() ? 'Applications run while AutoApply is open, also in a background tab. Close it or go offline and they resume when you return.' :
+      'Applications run while this page is open. Close it or go offline and they resume when you return.',
     questions:'Applications and questions waiting for you.',
     mail:'Codes and links are completed on the employer’s own site.',
     applications:'Everything you have applied to and what happened next.'
@@ -113,6 +119,8 @@ function updateTracker() {
   const primary = rows.find(j=>DeviceQueue.waiting.has(j.state));
   if (S.tab === 'queue' && primary) {
     notes += `<div class="row section-title"><h2>${state.need} ready for your input</h2><span class="spacer"></span>${button('open','Continue next →','',primary.id)}</div>`;
+    const ready = S.user.jobs.filter(canApplyNow);
+    if (ready.length > 1) notes += `<div class="row">${button('applyAll',`Apply to all ${ready.length} ready jobs`,'primary')}</div>`;
   }
   const html = notes + (rows.length ? `<div class="card tracker-rows">${rows.map(trackedRow).join('')}</div>` :
     `<div class="card empty"><div class="big">${ICON.clipboard}</div><p>${empty}</p>${tabButton('jobs','Browse jobs')}</div>`);
@@ -214,7 +222,7 @@ function letterView(person,item,open) {
     <div class="row steps">${button('copyLetter','Copy letter','primary',item.id)}${button('downloadLetter','Download Word','',item.id)}
       ${button('saveLetter','Save edits','',item.id)}${button('description',description?'Change job description':'Add job description','',item.id)}
       ${item.letterOverride ? button('resetLetter','Use generated draft','ghost',item.id) : ''}</div>
-    <p class="fine">${ApplicationKit.direct(item) ? 'Included when the employer’s form has a place for it.' : 'Used when you fill the employer’s form. Paste or upload it if they ask for one.'}</p></details>`;
+    <p class="fine">${ApplicationKit.oneClick(item) ? 'Included when the employer’s form has a place for it.' : 'Used when you fill the employer’s form. Paste or upload it if they ask for one.'}</p></details>`;
 }
 actions.copyLetter = async id => {
   const field = S.drawer === id && $('.cover-draft');
@@ -291,6 +299,7 @@ function needsView(item) {
     if (need.kind === 'choice' || need.kind === 'yesno') return `<select ${id} required><option value="">Choose…</option>${list.map(option=>`<option ${given === option ? 'selected' : ''}>${esc(option)}</option>`).join('')}</select>`;
     if (need.kind === 'multi') return `<span class="choices" data-multi-need="${esc(need.id)}">${list.map(option=>`<label class="check"><input type="checkbox" value="${esc(option)}"><span>${esc(option)}</span></label>`).join('')}</span>`;
     if (need.kind === 'textarea') return `<textarea ${id} rows="4" required maxlength="${need.max || 4000}">${esc(given || '')}</textarea>`;
+    if (need.kind === 'password') return `<input ${id} type="password" autocomplete="off" minlength="8" maxlength="72" required>`;
     if (need.kind === 'resume') return `<input ${id} type="file" accept=".pdf,.docx" required>`;
     const type = {email:'email',phone:'tel',date:'date',number:'number'}[need.kind] || 'text';
     return `<input ${id} type="${type}" ${type === 'number' ? 'step="any"' : ''} required maxlength="${need.max || 600}" value="${esc(given || '')}">`;
@@ -299,9 +308,11 @@ function needsView(item) {
     ? `<label class="check need-agree"><input type="checkbox" name="${esc(name(need.id))}" required><span>${esc(need.label)}</span></label>`
     : need.kind === 'multi' ? `<div class="f"><span>${esc(need.label)}</span>${control(need)}</div>`
     : `<label class="f"><span>${esc(need.label)}</span>${control(need)}</label>`;
+  const account = item.needs.every(need=>need.id === '$password' || need.id.startsWith('$site:'));
   const reuse = item.needs.some(need=>!need.id.startsWith('$') && FormAnswers.reusable({label:need.label,kind:need.kind}));
-  return `<section class="handoff"><h2>${item.needs.length === 1 ? 'One answer and it’s sent' : `${item.needs.length} answers and it’s sent`}</h2>
-    <p>${esc(item.company)} requires ${item.needs.length === 1 ? 'this' : 'these'}. Everything else is filled in.${country ? ` The job is in ${esc(country)}.` : ''}</p>
+  return `<section class="handoff"><h2>${account ? 'This employer needs an account' : item.needs.length === 1 ? 'One answer and it’s sent' : `${item.needs.length} answers and it’s sent`}</h2>
+    <p>${account ? 'AutoApply creates it or signs in, then carries on with the form.' : `${esc(item.company)} requires ${item.needs.length === 1 ? 'this' : 'these'}. Everything else is filled in.`}${country ? ` The job is in ${esc(country)}.` : ''}${item.needs.some(need=>need.wrong) ? ' The form did not accept what was entered before.' : ''}</p>
+    ${item.needs.some(need=>need.id === '$password' || need.id.startsWith('$site:')) ? '<p class="fine">The password stays encrypted in this browser and is typed only into employer sign-up and sign-in pages.</p>' : ''}
     <form id="needsForm" class="needs">${item.needs.map(row).join('')}
       ${reuse ? '<label class="check"><input type="checkbox" id="keepAnswers" checked><span>Remember these answers for other applications</span></label>' : ''}
       <button class="btn primary online-only" id="sendNeeds">${S.user.oneClick ? 'Save and apply' : 'Save and continue'}</button></form>
@@ -323,7 +334,8 @@ async function submitNeeds(item, form) {
       if (words.length < 2) throw new Error('Enter your first and last name.');
       answer.profile.firstName = words.shift();
       answer.profile.lastName = words.join(' ');
-    } else if (need.id === '$email') answer.profile.email = field.value.trim();
+    } else if (need.id === '$password') await Vault.save(field.value);
+    else if (need.id === '$email') answer.profile.email = field.value.trim();
     else if (need.id === '$phone') {
       if (field.value.replace(/\D/g,'').length < 7) throw new Error('Enter your full phone number.');
       answer.profile.phone = field.value.trim();
@@ -341,10 +353,14 @@ async function submitNeeds(item, form) {
   }
   await DeviceQueue.answer(item.id,answer);
 }
-actions.leaveDirect = id => DeviceQueue.edit(id,item=>{
-  if (item.state !== 'details') return;
-  Object.assign(item,{state:'ready',refused:true,note:'Finish this one on the employer’s site.'});
-});
+actions.leaveDirect = async id => {
+  // Close the half-filled tab. A second copy of the form would only confuse.
+  await Extension.stop(S.user.jobs.find(job => job.id === id));
+  return DeviceQueue.edit(id,item=>{
+    if (item.state !== 'details') return;
+    Object.assign(item,{state:'ready',refused:true,note:'Finish this one on the employer’s site.'});
+  });
+};
 actions.copyPassword = async () => {
   const password = await Vault.read();
   if (!password) return toast('No employer password is saved. Add one in Application setup.',true);
@@ -360,7 +376,9 @@ function nextQuestion(id) {
   else closeDrawer();
 }
 function employerView(item) {
+  if (item.parked && Extension.connected()) return parkedView(item);
   const href = ApplicationKit.employerUrl(item);
+  const again = !['check','verify'].includes(item.state) && Extension.covers(item);
   const verify = item.state === 'verify';
   const check = item.state === 'check';
   const opened = item.state === 'opened';
@@ -373,7 +391,8 @@ function employerView(item) {
   const link = (label,style) => href ? `<a class="btn ${style} online-only" data-do="employer" data-job="${esc(item.id)}" target="_blank" rel="noopener noreferrer" href="${esc(href)}">${label} ${ICON.ext}</a>` : '';
   const main = opened || check
     ? `${button('confirm','Yes, I submitted','primary',item.id)}${link('Return to form','')}`
-    : `${link(signIn ? 'Open employer site' : verify ? 'Return to employer' : 'Open application','primary')}
+    : `${again ? button('applyNow',item.refused || signIn ? 'Try 1-click apply again' : '1-click apply','primary',item.id) : ''}
+      ${link(signIn ? 'Open employer site' : verify ? 'Return to employer' : 'Open application',again ? '' : 'primary')}
       ${signIn ? button('signedIn','I signed in','online-only',item.id) : ''}
       ${verify ? button('verified','I’ve verified','online-only',item.id) : ''}`;
   const side = `${!verify && !check ? button('verify','Waiting for an email','ghost online-only',item.id) : ''}
@@ -384,9 +403,47 @@ function employerView(item) {
     ${signIn && email ? copyRow('Application email for the employer account',email) + `<div class="row">${button('copyPassword','Copy employer password')}</div>` : ''}
     ${verify ? `<p class="muted">Waiting since ${esc(new Date(item.verifyAt).toLocaleString())}</p>${quickMail()}` : ''}
     <div class="row steps">${main}</div>
-    ${!verify && !check ? Autofill.tip() : ''}
+    ${opened && again ? `<div class="row">${button('applyNow','Not sent? Start again','ghost',item.id)}</div>` : ''}
+    ${!verify && !check && !again ? Autofill.tip() : ''}
     <div class="row more-steps">${side}</div></section>`;
 }
+/** The employer's tab is open and waits for something only the applicant can do. */
+function parkedView(item) {
+  const heading = {challenge:'Security check',code:'Enter the emailed code',mail:'Confirm your email',login:'Sign in to the employer',
+    submit:'Ready to send',stopped:'Waiting for Resume'}[item.parked] || 'One step on the employer’s page';
+  const email = ApplicationKit.fields(S.user).email;
+  return `<section class="handoff"><h2>${heading}</h2><p>${esc(item.note)}</p>
+    <p class="muted">The form is open in another tab. AutoApply carries on there by itself afterwards.</p>
+    ${item.parked === 'login' && email ? copyRow('Application email for the employer account',email) + `<div class="row">${button('copyPassword','Copy employer password')}</div>` : ''}
+    ${['code','mail'].includes(item.parked) ? quickMail() : ''}
+    <div class="row steps">${button('showTab','Show the employer’s tab','primary',item.id)}${button('carryOn','Done, continue','',item.id)}</div>
+    <div class="row more-steps">${button('confirm','I submitted it myself','ghost',item.id)}</div></section>`;
+}
+/** The tab was closed or the browser restarted, so nothing is waiting any more. */
+async function unpark(id) {
+  await DeviceQueue.edit(id,item => { item.parked = null; });
+  toast('That tab is closed. Start the application again.',true);
+  openJob(id);
+}
+actions.showTab = async id => {
+  const reply = await Extension.show(id);
+  if (reply.error === 'closed') await unpark(id);
+};
+actions.carryOn = async id => {
+  const reply = await Extension.again(id);
+  if (reply.error === 'closed') await unpark(id);
+  else toast('Carrying on in the employer’s tab.');
+};
+async function applyJobs(jobs) {
+  const owner = S.userId;
+  if (!jobs.length) return;
+  if (!await oneClickOn(owner,jobs)) return openJob(jobs[0].id);
+  if (owner !== S.userId) return;
+  await DeviceQueue.retry(jobs.map(job => job.id));
+  if (jobs.length === 1) S.awaiting = jobs[0].id;
+}
+actions.applyNow = id => applyJobs([byId(id)].filter(Boolean));
+actions.applyAll = () => applyJobs(S.user.jobs.filter(canApplyNow));
 function openJob(id, focus=true) {
   const job = byId(id);
   if (!job) return;
@@ -478,11 +535,15 @@ actions.next = id => {
 };
 actions.remove = id => DeviceQueue.edit(id,(job,person)=>{
   if (!['ready','details','review','preparing','queued'].includes(job.state)) throw new Error('Job changed. Check the current status.');
+  Extension.stop(job).catch(fail);
   person.jobs = person.jobs.filter(item=>item.id !== id);
   person.batch = person.batch.filter(key=>key !== id);
 }).then(()=>{ toast('Removed from queue.'); paintProgress(); });
 actions.archive = id => DeviceQueue.edit(id,job=>{
-  if (['opened','verify','check','signin'].includes(job.state)) job.state = 'skipped';
+  if (!['opened','verify','check','signin'].includes(job.state)) return;
+  Extension.stop(job).catch(fail);
+  job.state = 'skipped';
+  job.parked = null;
 }).then(()=>visit('queue'));
 actions.employer = id => DeviceQueue.edit(id,item=>{
   // Tells the AutoApply button which job an employer page belongs to.
@@ -519,12 +580,12 @@ actions.verified = id => DeviceQueue.edit(id,item=>{
 actions.confirm = async id => {
   const owner = S.userId;
   const job = byId(id);
-  if (!job || !['ready','opened','check','details'].includes(job.state)) return;
+  if (!job || !['ready','opened','check','details','verify','signin'].includes(job.state)) return;
   const confirmed = job.state === 'opened' || await modal({title:'Confirm application',body:`Did you submit <strong>${esc(job.title)}</strong> to ${esc(job.company)}? This only updates your tracker. It does not send an application.`,ok:'Yes, I submitted'});
   if (!confirmed || S.userId !== owner) return;
   await DeviceQueue.edit(id,item=>{
     if (item.state !== job.state) throw new Error('The application changed. Please check it.');
-    Object.assign(item,{state:'submitted',submittedAt:Date.now(),stage:'applied',approval:null,note:'Confirmed by you.'});
+    Object.assign(item,{state:'submitted',submittedAt:Date.now(),stage:'applied',approval:null,parked:null,note:'Confirmed by you.'});
   });
   toast('Application recorded.');
   if (S.userId === owner) actions.next(id);

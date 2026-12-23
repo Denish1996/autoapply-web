@@ -90,8 +90,8 @@ VIEWS.profile = v => {
 /** How much AutoApply does by itself. Everything is off until the applicant turns it on. */
 const automation = [
   ['oneClick','1-click apply','Press Apply once. AutoApply fills in and sends the application, and asks only when an answer is missing. “Why this job?” questions use text from that job’s cover letter.'],
-  ['autoSubmit','Press Submit for me on employer pages','On sites that need the bookmark button, it submits once every required field is filled and no security check is left. You get five seconds to stop it.'],
-  ['autopilot','Autopilot','While Jobs is open, apply to confirmed-open 1-click jobs that match your current role or résumé titles, up to the daily limit. Needs 1-click apply and a résumé.']
+  ['autoSubmit','Press Submit for me on employer pages','On an employer’s own page, it submits once every required field is filled and no security check is left. With the bookmark button you get five seconds to stop it.'],
+  ['autopilot','Autopilot','While Jobs is open, apply to confirmed-open 1-click jobs that match your current role or résumé titles, up to the daily limit. Needs 1-click apply and a résumé. On employers’ own pages it also needs the option above.']
 ];
 const automationChecks = (person, ids, fallback = false) => automation.filter(([id])=>ids.includes(id)).map(([id,label,help])=>
   `<label class="check"><input type="checkbox" name="${id}" ${person[id] ?? fallback ? 'checked' : ''}><span>${label}<small>${help}</small></span></label>`).join('');

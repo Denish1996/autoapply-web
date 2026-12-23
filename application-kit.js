@@ -77,6 +77,8 @@ const ApplicationKit = (() => {
     if (ref.endpoint) return ref;
     return typeof DirectApply === 'undefined' ? null : DirectApply.reference(item);
   }
+  /** Jobs that need one press: sent from here, or on the employer's page by the extension. */
+  const oneClick = item => !!direct(item) || typeof Extension !== 'undefined' && Extension.covers(item);
   function chooseResume(person, listing) {
     const selected = person.resumes.find(item => item.id === listing.resumeId);
     if (selected) return selected;
@@ -209,7 +211,7 @@ const ApplicationKit = (() => {
       const stop = () => end('');
       if (signal.aborted) return stop();
       try {
-        worker = new Worker('./career-index-v1.js?v=6');
+        worker = new Worker('./career-index-v1.js?v=7');
         signal.addEventListener('abort',stop,{once:true});
         worker.onmessage = event => end(event.data.description);
         worker.onerror = stop;
@@ -373,6 +375,6 @@ const ApplicationKit = (() => {
     if (response.status === 400 && code === 'duplicate_application') return {state:'check',note:'The employer reports an existing application. Verify before taking any other action.'};
     throw new Error('No reliable receipt. Check the employer before trying again.');
   }
-  return {job, safeLink, provider, direct, readFile, fields, chooseResume, known, sensitive, letter, employerUrl, hint,
+  return {job, safeLink, provider, direct, oneClick, readFile, fields, chooseResume, known, sensitive, letter, employerUrl, hint,
     assess, prepare, describe, payload, sendApproved};
 })();

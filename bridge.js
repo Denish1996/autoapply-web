@@ -50,6 +50,12 @@ const Bridge = (() => {
     const files = [];
     const asked = [];
     fields.forEach((field,i) => {
+      // An answer given for this very application comes first.
+      const given = field.kind === 'file' ? undefined : job?.replies?.[`q:${FormAnswers.key(field.label)}`];
+      if (given !== undefined && given !== '') {
+        const all = Array.isArray(given);
+        return fills.push({i,value:all ? given.join('; ') : given,wants:all ? given : [given],...(all ? {all} : {})});
+      }
       const result = FormAnswers.answer(person,field,job);
       if (field.kind === 'agree') {
         // A lone tick box is ticked only for a standing or saved yes to exactly that.
@@ -60,7 +66,11 @@ const Bridge = (() => {
         const text = ApplicationKit.letter(person,job);
         if (field.max && text.length > field.max) left.push({i,why:'unknown'});
         else fills.push({i,value:text,wants:[text]});
-      } else if (result.value) fills.push({i,value:result.value,wants:result.wants});
+      } else if (result.value) {
+        // Several ticks saved as one answer: "Email; Phone".
+        const several = result.type === 'saved' && ['list','combo'].includes(field.kind) && result.value.includes('; ');
+        fills.push({i,value:result.value,wants:several ? result.value.split('; ') : result.wants,...(several ? {all:true} : {})});
+      }
       else if (['text','textarea'].includes(field.kind) && field.required && DirectApply.motivation.test(field.label) && DirectApply.draft(person,job,field.max)) {
         const text = DirectApply.draft(person,job,field.max);
         fills.push({i,value:text,wants:[text]});
@@ -75,6 +85,29 @@ const Bridge = (() => {
     const resumes = files.filter(file=>file.kind === 'resume');
     const main = resumes.find(file=>!/\b(?:autofill|parse|import)\b/i.test(`${file.field.label} ${file.field.hint}`)) || resumes[0];
     return {fills,left,asked,files:files.filter(file=>file.kind !== 'resume' || file === main)};
+  }
+  /** The résumé and cover letter files a form asked for. */
+  async function files(person, job, wanted) {
+    const out = [];
+    const missing = [];
+    for (const {i,kind,field} of wanted) {
+      try {
+        if (kind === 'resume') {
+          const resume = ApplicationKit.chooseResume(person,job);
+          const blob = resume && await Desk.file(person.id,resume.id);
+          if (!blob?.size) throw new Error('No file');
+          out.push({i,kind,name:blob.name || resume.name,type:blob.type,bytes:await blob.arrayBuffer()});
+        } else {
+          const text = ApplicationKit.letter(person,job);
+          const word = !field.accept || /docx|\*\/\*|wordprocessingml/i.test(field.accept);
+          if (!word && !/\.?txt|text\/plain/i.test(field.accept)) throw new Error('File type');
+          const blob = word ? await LetterFile.docx(text) : new Blob([text],{type:'text/plain'});
+          const name = LetterFile.name(person,job);
+          out.push({i,kind,name:word ? name : name.replace(/docx$/,'txt'),type:blob.type,bytes:await blob.arrayBuffer()});
+        }
+      } catch { missing.push({i,why:'unknown'}); }
+    }
+    return {out,missing};
   }
   function checked(fields) {
     if (!Array.isArray(fields)) return [];
@@ -93,7 +126,7 @@ const Bridge = (() => {
   /** The next prepared job on an employer's own page, for "Save and open next job". */
   const following = (person, id) => person.jobs.filter(job=>job.id !== id && ['ready','signin'].includes(job.state) && ApplicationKit.employerUrl(job))
     .sort((a,b)=>Number(b.state === 'ready') - Number(a.state === 'ready'))[0];
-  return {posting,locate,reply,checked,remember,following,accountSites,engineVersion};
+  return {posting,locate,reply,files,checked,remember,following,accountSites,engineVersion};
 })();
 
 if (typeof window !== 'undefined' && document.getElementById('view')) (() => {
@@ -130,28 +163,6 @@ if (typeof window !== 'undefined' && document.getElementById('view')) (() => {
     opener.postMessage({autoapply:1,...message},origin,transfer);
     setTimeout(()=>window.close(),message.type === 'answers' ? 0 : 900);
   };
-  async function files(person, job, wanted) {
-    const out = [];
-    const missing = [];
-    for (const {i,kind,field} of wanted) {
-      try {
-        if (kind === 'resume') {
-          const resume = ApplicationKit.chooseResume(person,job);
-          const blob = resume && await Desk.file(person.id,resume.id);
-          if (!blob?.size) throw new Error('No file');
-          out.push({i,kind,name:blob.name || resume.name,type:blob.type,bytes:await blob.arrayBuffer()});
-        } else {
-          const text = ApplicationKit.letter(person,job);
-          const word = !field.accept || /docx|\*\/\*|wordprocessingml/i.test(field.accept);
-          if (!word && !/\.?txt|text\/plain/i.test(field.accept)) throw new Error('File type');
-          const blob = word ? await LetterFile.docx(text) : new Blob([text],{type:'text/plain'});
-          const name = LetterFile.name(person,job);
-          out.push({i,kind,name:word ? name : name.replace(/docx$/,'txt'),type:blob.type,bytes:await blob.arrayBuffer()});
-        }
-      } catch { missing.push({i,why:'unknown'}); }
-    }
-    return {out,missing};
-  }
   /** The saved employer password, if this page may have it. */
   async function employerPassword(origin, person, message) {
     if (!Number.isInteger(message.passwords) || message.passwords < 1) return {};
@@ -171,7 +182,7 @@ if (typeof window !== 'undefined' && document.getElementById('view')) (() => {
     show('Filling the form…',`Using the details saved for ${nameOf(person)}.`);
     const fields = Bridge.checked(message.fields);
     const result = Bridge.reply(person,job,fields);
-    const attached = await files(person,job,result.files);
+    const attached = await Bridge.files(person,job,result.files);
     if (track) await Desk.change(person.id,saved=>{
       const item = saved.jobs.find(entry=>entry.id === job.id);
       if (!item) return false;

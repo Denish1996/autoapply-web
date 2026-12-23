@@ -3,12 +3,14 @@
 // evaluates no remote code. Labels go to bridge.html; answers come back once. It
 // presses Submit only when the applicant switched that on, nothing required is left
 // and no security check is waiting. CAPTCHAs and emailed codes are never touched.
-function AutoApplyEngine(bridge) {
+// The browser extension carries the same file and passes a kit: it then gets the form
+// tools back and decides itself what to do with them.
+function AutoApplyEngine(bridge, kit) {
   const VERSION = 2;
-  if (window.__autoApplyButton) return window.__autoApplyButton();
-  const home = new URL(bridge).origin;
+  if (!kit && window.__autoApplyButton) return window.__autoApplyButton();
+  const home = kit ? '' : new URL(bridge).origin;
   const doc = document;
-  const wait = ms => new Promise(done => setTimeout(done,ms));
+  const wait = kit?.wait || (ms => new Promise(done => setTimeout(done,ms)));
   const tidy = value => String(value || '').replace(/[\u200b\u00a0]/g,' ').replace(/\s+/g,' ').trim();
   const plain = value => tidy(value).toLowerCase().replace(/[’‘]/g,"'").replace(/[^\p{L}\p{N}+' ]+/gu,' ').replace(/\s+/g,' ').trim();
   const CONTROL = 'input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=image]):not([type=reset]),select,textarea,button[aria-haspopup=listbox]';
@@ -85,10 +87,20 @@ function AutoApplyEngine(bridge) {
     }
     return selector => roots.flatMap(root => [...root.querySelectorAll(selector)]);
   }
+  /** Boxes for a code the employer sent. The applicant or the extension's own step fills these. */
+  function codeBoxes() {
+    const single = finder()('input[maxlength="1"]').filter(el => !el.disabled && !el.readOnly && visible(el));
+    if (single.length > 3 && single.length < 11) return single;
+    return finder()('input:not([type=hidden]):not([type=password]):not([type=checkbox]):not([type=radio])').filter(el => !el.disabled && !el.readOnly && visible(el) &&
+      (/one-time-code/.test(el.getAttribute('autocomplete') || '') ||
+        /(?:security|verification|verify|confirmation|one[-_ ]?time|otp)[-_ ]?(?:input|code|pin|digit)|(?:^|[-_ ])otp(?:$|[-_ \d])/i.test(`${el.name} ${el.id}`) ||
+        /^(?:enter )?(?:the |your )?(?:\d[- ](?:digit|character) )?(?:security|verification|confirmation|one[- ]time|access) (?:pass)?code\b/i.test(ownLabel(el) || tidy(el.placeholder))));
+  }
+  const DATES = ['Month','Day','Year'];
   function scan() {
     const all = finder();
     const found = [];
-    const used = new Set();
+    const used = new Set(kit ? codeBoxes() : []);
     const add = entry => {
       entry.label = tidy(entry.label).slice(0,600);
       if (!entry.label || /\b(?:honeypot|leave (?:this )?(?:field )?(?:blank|empty))\b/i.test(entry.label)) return;
@@ -136,13 +148,32 @@ function AutoApplyEngine(bridge) {
         options:items.map((el,i) => words(holders[i]) || tidy(el.getAttribute('aria-label')) || tidy(el.value)),
         done:items.some(el => el.checked || el.getAttribute('aria-checked') === 'true')});
     }
+    // A date split into month, day and year boxes is one question.
+    for (const box of all('[data-automation-id=dateInputWrapper]')) {
+      const parts = DATES.map(name => box.querySelector(`[data-automation-id=dateSection${name}-input]`));
+      if (!parts[2] || parts.some(el => el && (el.disabled || !visible(el)))) continue;
+      const own = parts.filter(Boolean);
+      own.forEach(el => used.add(el));
+      const label = (own[0].labels?.length ? ownLabel(own[0]) : '') || around(up(box),new Set(own)).replace(/(?:[\s/.-]*\/)+\s*$/,'');
+      if (!parts[1]) continue;
+      add({kind:'text',type:'date',el:own[0],parts,label,hint:'',placeholder:'',autocomplete:'',max:0,
+        required:own.some(el => needed(el,label)),done:own.every(el => tidy(el.value))});
+    }
     for (const el of all(CONTROL)) {
       if (used.has(el) || el.disabled || el.readOnly && el.getAttribute('role') !== 'combobox') continue;
       const type = (el.type || '').toLowerCase();
       if (el.type === 'file') {
         const group = up(el)?.closest('[role=group],fieldset,[aria-labelledby]');
-        const hint = [el.id,el.name,group && byIds(group,'aria-labelledby'),around(up(el),new Set([el]))].filter(Boolean).join(' ');
-        const label = ownLabel(el) || tidy(hint) || 'File';
+        const named = /\b(?:r[eé]sum[eé]|cv|curriculum|cover|letter|transcript|portfolio|certificat\w*|photo|picture)\b/i;
+        const hints = [el.id,el.name,el.getAttribute('data-ui'),byIds(el,'aria-labelledby'),group && byIds(group,'aria-labelledby'),around(up(el),new Set([el]))].filter(Boolean);
+        if (!named.test(`${ownLabel(el)} ${hints.join(' ')}`.replace(/_/g,' '))) {
+          // "Select files" says nothing by itself. The heading above it does.
+          const heading = all('h1,h2,h3,h4,h5,h6,legend,[role=heading]').filter(item => item.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING && visible(item)).pop();
+          const text = heading ? words(heading) : '';
+          if (text.length < 60 && named.test(text)) hints.push(text);
+        }
+        const hint = hints.join(' ');
+        const label = byIds(el,'aria-labelledby') || ownLabel(el) || tidy(hint) || 'File';
         add({kind:'file',type,el,label,hint:tidy(hint).slice(0,300),accept:el.accept || '',done:el.files.length > 0,required:needed(el,label + hint)});
         continue;
       }
@@ -157,6 +188,9 @@ function AutoApplyEngine(bridge) {
       } else if (el.nodeName === 'BUTTON') {
         const value = tidy(el.textContent);
         add({...base,kind:'pick',label:ownLabel(el).replace(value,'') || around(up(el),new Set([el])),done:!!value && !/^(?:select|choose|please)/i.test(value)});
+      } else if (el.matches('[data-automation-id=searchBox]')) {
+        const shell = el.closest('[data-automation-id^=formField],[data-automation-id=multiSelectContainer]') || el.parentElement;
+        add({...base,kind:'combo',search:true,done:!!shell.querySelector('[data-automation-id=selectedItem]')});
       } else if (el.getAttribute('role') === 'combobox' || el.getAttribute('aria-autocomplete') === 'list' || el.matches('.location-input')) {
         const shell = el.closest('[class*="control"]') || el.parentElement;
         const shown = shell?.querySelector('[class*="single-value"],[class*="singleValue"],[class*="multi-value"],[class*="multiValue"]');
@@ -171,6 +205,18 @@ function AutoApplyEngine(bridge) {
 
   // ---- filling ----
   const fire = (el,name) => el.dispatchEvent(new Event(name,{bubbles:true,composed:true}));
+  // A tab in the background gets no focus events of its own, and many forms check a field on them.
+  const told = (el,names) => {
+    if (!doc.hasFocus()) names.forEach(name => el.dispatchEvent(new FocusEvent(name,{bubbles:name.startsWith('focus') && name !== 'focus',composed:true})));
+  };
+  function enter(el) {
+    el.focus({preventScroll:true});
+    told(el,['focus','focusin']);
+  }
+  function leave(el) {
+    el.blur();
+    told(el,['blur','focusout']);
+  }
   function write(el,value) {
     const kind = el.nodeName === 'TEXTAREA' ? HTMLTextAreaElement : HTMLInputElement;
     Object.getOwnPropertyDescriptor(kind.prototype,'value').set.call(el,value);
@@ -215,7 +261,8 @@ function AutoApplyEngine(bridge) {
     const scope = list || doc;
     // Lever's location list has no roles, only class names.
     const places = el.matches('.location-input') && el.parentElement.querySelectorAll('.dropdown-location');
-    return [...(places || scope.querySelectorAll('[role=option]'))].filter(option => option.getClientRects().length && option.getAttribute('aria-disabled') !== 'true');
+    const prompts = el.matches('[data-automation-id=searchBox]') && doc.querySelectorAll('[data-automation-id=promptOption]');
+    return [...(places || prompts || scope.querySelectorAll('[role=option]'))].filter(option => option.getClientRects().length && option.getAttribute('aria-disabled') !== 'true');
   }
   async function until(test, ms) {
     const end = Date.now() + ms;
@@ -232,29 +279,61 @@ function AutoApplyEngine(bridge) {
       const options = openOptions(el);
       return options[match(options.map(option => option.textContent),wants)];
     };
-    el.scrollIntoView({block:'center'});
-    el.focus();
-    press(entry.kind === 'combo' ? el.closest('[class*="control"]') || el : el);
+    open(entry);
     let hit = await until(find,700);
     if (!hit && entry.kind === 'combo') {
       for (const wanted of wants.slice(0,3)) {
         if (stopped) break;
         write(el,wanted);
-        // Some lists look things up on key release rather than on input.
-        for (const name of ['keydown','keyup']) el.dispatchEvent(new KeyboardEvent(name,{key:wanted.slice(-1),bubbles:true,composed:true}));
+        // Some lists look things up on key release rather than on input, others on Enter.
+        const key = entry.search ? 'Enter' : wanted.slice(-1);
+        for (const name of ['keydown','keyup']) el.dispatchEvent(new KeyboardEvent(name,{key,...(entry.search ? {code:'Enter',keyCode:13,which:13} : {}),bubbles:true,composed:true}));
         hit = await until(find,2800);
         if (hit) break;
       }
     }
     if (hit && !stopped) {
+      const text = tidy(hit.textContent);
       press(hit);
       await wait(160);
-      return true;
+      if (!entry.search) return true;
+      // Some lists open a second list under the first choice. One entry there is no question.
+      const shell = el.closest('[data-automation-id^=formField],[data-automation-id=multiSelectContainer]') || el.parentElement;
+      const settled = () => !!shell.querySelector('[data-automation-id=selectedItem]');
+      await until(settled,500);
+      const inner = settled() ? [] : openOptions(el).filter(option => tidy(option.textContent) !== text);
+      if (inner.length === 1) {
+        press(inner[0]);
+        await until(settled,500);
+      } else if (inner.length) deeper.set(el,inner.map(option => tidy(option.textContent)));
+      leave(el);
+      return settled();
     }
     if (entry.kind === 'combo') write(el,'');
-    el.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,composed:true}));
-    el.blur();
+    shut(el);
     return false;
+  }
+  function open(entry) {
+    entry.el.scrollIntoView({block:'center'});
+    enter(entry.el);
+    press(entry.kind === 'combo' ? entry.el.closest('[class*="control"]') || entry.el : entry.el);
+  }
+  function shut(el) {
+    el.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,composed:true}));
+    leave(el);
+  }
+  const deeper = new WeakMap();
+  /** What a closed list offers, so AutoApply can put the question to the applicant. */
+  async function choices(entry) {
+    if (!['combo','pick'].includes(entry.kind)) return entry.options || [];
+    if (deeper.has(entry.el)) return deeper.get(entry.el).slice(0,60);
+    open(entry);
+    if (entry.search) for (const name of ['keydown','keyup']) entry.el.dispatchEvent(new KeyboardEvent(name,{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,composed:true}));
+    await until(() => openOptions(entry.el).length,1500);
+    const list = openOptions(entry.el).map(option => tidy(option.textContent)).filter(text => text && !/^(?:select one|select\.*|choose.*|no (?:options|items|results).*)$/i.test(text));
+    shut(entry.el);
+    await wait(120);
+    return [...new Set(list)].slice(0,60);
   }
   function attach(entry, file) {
     const extension = `.${file.name.split('.').pop().toLowerCase()}`;
@@ -267,8 +346,46 @@ function AutoApplyEngine(bridge) {
     fire(entry.el,'change');
     return true;
   }
+  // What the applicant typed here wins over anything saved.
+  const typed = new WeakSet();
+  doc.addEventListener('input',event => { if (event.isTrusted) typed.add(event.composedPath()[0]); },true);
+  /** Some sites read the résumé and guess names and addresses from it. The saved details win over a guess. */
+  function differs(entry, answer) {
+    const wanted = tidy(answer?.value);
+    if (entry.kind !== 'text' || entry.parts || ['date','month','number'].includes(entry.type) || !wanted || typed.has(entry.el)) return false;
+    const now = tidy(entry.el.value);
+    if (!now) return false;
+    if (wanted.includes('@')) return now.toLowerCase() !== wanted.toLowerCase();
+    if (/^\+?[\d\s().-]{7,}$/.test(wanted)) {
+      const [a,b] = [now,wanted].map(text => text.replace(/\D/g,''));
+      return a.length < 7 || !(a.endsWith(b) || b.endsWith(a));
+    }
+    return plain(now) !== plain(wanted);
+  }
   async function fill(entry, answer) {
-    if (entry.kind === 'combo' || entry.kind === 'pick') return choose(entry,answer.wants);
+    if (entry.kind === 'combo' || entry.kind === 'pick') {
+      if (!answer.all) return choose(entry,answer.wants);
+      let picked = 0;
+      for (const wanted of answer.wants) if (!stopped && await choose(entry,[wanted])) picked++;
+      return picked > 0;
+    }
+    if (entry.parts) {
+      const [year,month,day] = String(answer.value).split('-');
+      if (!day) return false;
+      [month,day,year].forEach((value,i) => {
+        enter(entry.parts[i]);
+        write(entry.parts[i],value);
+        leave(entry.parts[i]);
+      });
+      return entry.parts.every(el => tidy(el.value));
+    }
+    if (entry.kind === 'list' && answer.all) {
+      for (const wanted of answer.wants) {
+        const at = match(entry.options,[wanted]);
+        if (at >= 0 && !entry.items[at].checked) entry.items[at].click();
+      }
+      return entry.items.some(el => el.checked);
+    }
     if (entry.kind === 'agree') {
       if (!entry.el.checked) entry.el.click();
       return entry.el.checked;
@@ -284,9 +401,9 @@ function AutoApplyEngine(bridge) {
       } else entry.items[at].click();
       return true;
     }
-    entry.el.focus({preventScroll:true});
+    enter(entry.el);
     write(entry.el,answer.value);
-    entry.el.blur();
+    leave(entry.el);
     return !!tidy(entry.el.value);
   }
 
@@ -296,14 +413,18 @@ function AutoApplyEngine(bridge) {
   const NEXT = /^(?:next(?: step| page)?|continue(?: application)?|save (?:and )?(?:continue|next)|proceed)$/;
   const JOIN = /^(?:create (?:an |my |your )?(?:new )?account|sign up|register(?: now)?)$/;
   const ENTER = /^(?:sign in|log ?in)$/;
+  // Workday lays a clear pane over some buttons. The pane is what a person really clicks.
+  const PANE = '[data-automation-id=click_filter]';
+  const caption = el => tidy(el.nodeName === 'INPUT' ? el.value : el.getAttribute('aria-label') || el.textContent ||
+    (el.matches(PANE) ? el.parentElement.querySelector('button')?.textContent : ''));
   /** The one button after the form that does this. None when there is any doubt. */
   function control(test, entries) {
     const fields = entries.map(entry => entry.el).concat(passwords());
     const last = fields.reduce((a,b) => !a || a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? b : a,null);
     const form = last?.closest('form');
-    const hits = finder()('button,input[type=submit],input[type=button],[role=button]').filter(el =>
-      !el.disabled && el.getAttribute('aria-disabled') !== 'true' && visible(el) &&
-      test.test(plain(el.nodeName === 'INPUT' ? el.value : el.getAttribute('aria-label') || el.textContent)) &&
+    const hits = finder()(`button,input[type=submit],input[type=button],[role=button],${PANE}`).filter(el =>
+      !el.disabled && el.getAttribute('aria-disabled') !== 'true' && visible(el) && test.test(plain(caption(el))) &&
+      !(el.matches('button') && el.parentElement.querySelector(PANE)) &&
       (!last || form && (el.form === form || form.contains(el)) || last.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
     const own = form ? hits.filter(el => el.form === form || form.contains(el)) : [];
     const list = (own.length ? own : hits).filter((el,i,all) => !all.some(other => other !== el && el.contains(other)));
@@ -321,7 +442,7 @@ function AutoApplyEngine(bridge) {
     return all('iframe,.cf-turnstile').some(el => {
       if (!visible(el) || el.getBoundingClientRect().width < 100) return false;
       if (el.nodeName !== 'IFRAME') return true;
-      return /recaptcha\/(?:api2|enterprise)\/|hcaptcha\.com|challenges\.cloudflare\.com|arkoselabs\.com|funcaptcha\.com/.test(el.src) && !/size=invisible/.test(el.src);
+      return /recaptcha\/(?:api2|enterprise)\/|hcaptcha\.com|challenges\.cloudflare\.com|arkoselabs\.com|funcaptcha\.com|captcha-delivery\.com/.test(el.src) && !/size=invisible/.test(el.src);
     });
   }
   /** Why the form cannot go yet, or '' when it can. */
@@ -376,6 +497,7 @@ function AutoApplyEngine(bridge) {
   let notes = new Map();
   let seen = '';
   let waiting = null;
+  let watcher;
   function node(tag, attributes = {}, ...children) {
     const el = doc.createElement(tag);
     for (const [name,value] of Object.entries(attributes)) {
@@ -596,9 +718,9 @@ function AutoApplyEngine(bridge) {
         const old = empty[answer.i];
         handled++;
         if (!old) continue;
-        // Some forms redraw after the résumé is read. Never overwrite what is there now.
+        // Some forms redraw after the résumé is read. Keep what is there unless it is the site's own guess.
         const entry = scan().find(item => item.el === old.el || !old.el.isConnected && item.kind === old.kind && item.label === old.label);
-        if (!entry || entry.done) continue;
+        if (!entry || entry.done && !differs(entry,answer)) continue;
         try { if (await fill(entry,answer)) filled++; }
         catch { /* Listed as unfilled below. */ }
         paint();
@@ -640,7 +762,11 @@ function AutoApplyEngine(bridge) {
       show(node('p',{},problem(error)),row(button(error.message === 'popup' ? 'Continue' : 'Try again',() => submitted(next),true)));
     }
   }
-  const watcher = setInterval(() => {
+  // The extension brings its own steps and only borrows the tools.
+  if (kit) return {scan,fill,differs,attach,choices,match,passwords,codeBoxes,control,onward,obstacle,challenge,visible,finder,words,labelOf,
+    write,press,enter,leave,until,wait,tidy,plain,caption,node,row,button,show,close,notes,formHosts,buttons:{SEND,NEXT,JOIN,ENTER},
+    halt:value => { stopped = value; },halted:() => stopped,shown:() => panel};
+  watcher = setInterval(() => {
     if (running || !panel || doc.hidden || !seen) return;
     const now = scan();
     // The applicant answered the last open question, so offer the button.

@@ -21,7 +21,7 @@ function displayDay(value) {
 }
 function indexRow(job, i) {
   const providers = {jobbankca:'Job Bank',workday:'Workday',phenom:'Employer site',greenhouse:'Greenhouse',ashby:'Ashby',lever:'Lever',recruitee:'Recruitee',manatal:'Manatal'};
-  const oneClick = ApplicationKit.direct(job);
+  const oneClick = ApplicationKit.oneClick(job);
   const label = providers[job.catalog] || 'Job site';
   const style = job.workplace && !job.location.toLowerCase().includes(job.workplace) ? ` · ${esc(job.workplace)}` : '';
   const source = `Daily index from Stapply, updated ${displayDay(job.indexedAt)}. Check the original posting before applying.`;
@@ -73,7 +73,7 @@ async function previewJob(job) {
       <span class="spacer"></span><button class="btn sm ghost" data-do="close" aria-label="Close">${ICON.x}</button></div>
     <div class="preview-title">${logoFor(job.company)}<div><h1 id="previewTitle">${esc(job.title)}</h1><div>${esc(job.company)}</div></div></div>
     <p class="muted">${facts.map(esc).join(' · ')}</p>
-    <div class="row preview-actions"><button class="btn primary" data-preview-pick="apply">${ApplicationKit.direct(job) ? '1-click apply' : 'Apply'}</button>
+    <div class="row preview-actions"><button class="btn primary" data-preview-pick="apply">${ApplicationKit.oneClick(job) ? '1-click apply' : 'Apply'}</button>
       <button class="btn" data-preview-pick="queue">＋ Queue</button><button class="btn ghost" data-preview-pick="hide">Hide</button>
       <span class="spacer"></span><a class="original-link online-only" href="${esc(job.url)}" target="_blank" rel="noopener noreferrer">Original posting ${ICON.ext}</a></div>
     <div id="previewFit"></div>
@@ -101,14 +101,24 @@ async function previewJob(job) {
   box.innerHTML = `<h2>About this job</h2><div class="posting-text">${esc(detail.description)}</div>`;
 }
 /** One go-ahead covers every later click on Apply. It can be changed in Job preferences. */
-async function oneClickOn(owner) {
-  if (S.user.oneClick !== undefined) return S.user.oneClick;
-  const on = await modal({title:'Turn on 1-click apply?',
-    body:`AutoApply fills in the form from your profile, résumé and saved answers, writes a cover letter for that job, and sends it to the employer as soon as you press Apply. If a question needs you, it asks before sending. Questions like “Why do you want this job?” are answered with text from that job’s cover letter. At most ${S.user.search.dailyCap} applications go out per day.`,
-    ok:'Turn on and apply',cancel:'Let me review each one'});
+async function oneClickOn(owner, jobs) {
+  const person = S.user;
+  // The employer's own page needs its own go-ahead: AutoApply presses Submit there.
+  const pages = Extension.connected() && jobs.some(job => !ApplicationKit.direct(job) && Extension.covers(job));
+  const settled = person.oneClick === false || person.oneClick === true && (!pages || person.autoSubmit !== undefined);
+  if (settled) return person.oneClick;
+  const again = person.oneClick === true;
+  const onPages = 'The form opens in a background tab. If the employer needs an account, AutoApply creates one or signs in with your application email and saved employer password.';
+  const on = await modal({title:again ? 'Submit on employers’ own pages too?' : 'Turn on 1-click apply?',
+    body:`AutoApply fills in the form from your profile, résumé and saved answers, writes a cover letter for that job, and sends it to the employer as soon as you press Apply. ${pages ? `${onPages} ` : ''}If a question needs you, it asks before sending. Questions like “Why do you want this job?” are answered with text from that job’s cover letter. At most ${person.search.dailyCap} applications go out per day.`,
+    ok:'Turn on and apply',cancel:again ? 'Fill in only' : 'Let me review each one'});
   if (owner !== S.userId) throw new Error('Profile changed. Check the selected person.');
-  await Desk.change(owner,person => { person.oneClick = on; });
-  return on;
+  await Desk.change(owner,saved => {
+    if (again) saved.autoSubmit = on;
+    else saved.oneClick = on;
+    if (on && pages && saved.autoSubmit === undefined) saved.autoSubmit = true;
+  });
+  return again || on;
 }
 /** Shared by the list and the preview. */
 async function pickJob(job, pick, owner) {
@@ -120,7 +130,7 @@ async function pickJob(job, pick, owner) {
     toast('Hidden. Manage hidden jobs in Job preferences.');
     return true;
   }
-  const auto = pick === 'apply' && !!ApplicationKit.direct(job) && await oneClickOn(owner);
+  const auto = pick === 'apply' && ApplicationKit.oneClick(job) && await oneClickOn(owner,[job]);
   const id = await DeviceQueue.add([job],{auto});
   if (id && auto) {
     S.awaiting = id;
@@ -135,7 +145,7 @@ async function pickJob(job, pick, owner) {
 }
 /** Applies to several listed jobs at once, or queues them for review. */
 async function applyTop(rows, owner) {
-  const auto = rows.some(job => ApplicationKit.direct(job)) && await oneClickOn(owner);
+  const auto = rows.some(job => ApplicationKit.oneClick(job)) && await oneClickOn(owner,rows);
   await DeviceQueue.add(rows,{auto});
 }
 /** Autopilot is off unless switched on in Job preferences. Only while Jobs is open, only
@@ -148,7 +158,7 @@ function autopilot(rows) {
   const added = person.jobs.filter(job => job.pilot && new Date(job.pilot).toDateString() === today).length;
   const room = Math.min(person.search.dailyCap - added,person.search.dailyCap - DeviceQueue.sentToday(person) - waiting);
   const picks = room > 0 ? rows.filter(job => job.freshness.live && !job.freshness.changed && job.score != null &&
-    job.score >= Math.max(65,person.search.minScore) && ApplicationKit.direct(job)).slice(0,room) : [];
+    job.score >= Math.max(65,person.search.minScore) && (ApplicationKit.direct(job) || person.autoSubmit === true && Extension.covers(job))).slice(0,room) : [];
   if (!picks.length) return;
   S.feedUi.piloting = true;
   const ui = S.feedUi;
@@ -171,7 +181,7 @@ function addJobDialog(initial='') {
   const close = () => { root.replaceChildren(); $('#addOwn')?.focus(); };
   $('[data-cancel]',root).onclick = close;
   field.focus();
-  const relabel = () => { $('#addPosting').textContent = ApplicationKit.direct({url:field.value}) ? 'Apply now' : 'Add to queue'; };
+  const relabel = () => { $('#addPosting').textContent = ApplicationKit.oneClick({url:field.value}) ? 'Apply now' : 'Add to queue'; };
   field.oninput = () => {
     field.setCustomValidity('');
     relabel();
@@ -187,7 +197,7 @@ function addJobDialog(initial='') {
       const job = {url:field.value,title:$('#postingTitle').value,company:$('#postingEmployer').value};
       const label = $('#addPosting').textContent;
       close();
-      const auto = label === 'Apply now' && !!ApplicationKit.direct(job) && await oneClickOn(owner);
+      const auto = label === 'Apply now' && ApplicationKit.oneClick(job) && await oneClickOn(owner,[job]);
       const id = await DeviceQueue.add([job],{auto});
       if (owner !== S.userId) return;
       if (auto) S.awaiting = id;
@@ -536,7 +546,7 @@ function refreshFeed(quiet=false,force=false) {
     if (f.uid !== S.userId || S.tab !== 'jobs' || S.feed !== f || !$('#feedList')) return;
     const p = S.user;
     const query = f.query || browseTerms(p,f).join(', ');
-    const current = CareerIndex.results({...f,query,direct:f.view === 'direct'},p.search,redrawLocation);
+    const current = CareerIndex.results({...f,query,direct:f.view === 'direct' && !Extension.connected()},p.search,redrawLocation);
     const plan = JobSearch.compile(query);
     const exclude = new Set(p.hidden);
     for (const item of p.jobs) {
@@ -548,7 +558,7 @@ function refreshFeed(quiet=false,force=false) {
     const indexed = visible.map(item => ({...item,score:match(item)})).filter(job=>!f.min || job.score >= f.min);
     const all = JobSearch.combine([],indexed,selectedOrder(f),exclude);
     const strong = all.filter(j=>j.score != null && j.score >= p.search.minScore);
-    const rows = f.view === 'foryou' ? strong : f.view === 'direct' ? all.filter(job => ApplicationKit.direct(job)) : all;
+    const rows = f.view === 'foryou' ? strong : f.view === 'direct' ? all.filter(job => ApplicationKit.oneClick(job)) : all;
     const top = rows.filter(job=>!job.freshness.changed && (job.evidence?.rank >= 3 || job.score >= p.search.minScore)).slice(0,5);
     const companies = new Map(f.companies.map(name=>[name,{name,n:0}]));
     for (const job of all) {
@@ -563,6 +573,15 @@ function refreshFeed(quiet=false,force=false) {
   redrawLocation();
 }
 window.addEventListener('online',()=>refreshFeed(true));
+// The extension was added, removed or given more sites. More or fewer jobs are 1-click now.
+window.addEventListener('extension:change',() => {
+  if (!S.user) return;
+  renderMenu();
+  DeviceQueue.wake();
+  if (S.tab === 'jobs') refreshFeed(true);
+  if (S.tab === 'extension') render();
+  if (['queue','applications','questions'].includes(S.tab)) updateTracker();
+});
 window.addEventListener('offline',()=>{ if ($('#freshState')) $('#freshState').textContent = 'Offline · showing loaded jobs'; });
 document.addEventListener('visibilitychange',()=>{
   if (!document.hidden && navigator.onLine) refreshFeed(true);
@@ -602,7 +621,7 @@ function paintFeed(d) {
   $('#moreFilters').classList.toggle('on', extraCount > 0);
   $('#clearF').hidden = !f.where && !FILTERS.some(([id]) => id !== 'sort' && id !== 'exclude' && filterOn(f, id));
   const results = d.total.toLocaleString();
-  const sendable = d.top.filter(job => ApplicationKit.direct(job)).length;
+  const sendable = d.top.filter(job => ApplicationKit.oneClick(job)).length;
   const sendNow = sendable && sendable === d.top.length && S.user.oneClick !== false;
   $('#linkrow').innerHTML = `<span class="total-jobs" aria-live="polite">${results} ${d.total===1?'job':'jobs'}</span>
     ${d.top.length ? `<button class="blackbtn" id="top5" title="${sendNow ? 'Fill in and send these applications' : 'Prepare these jobs in the queue'}">${sendNow ? 'Apply to' : 'Queue'} top ${d.top.length}</button>` : ''}`;
@@ -624,7 +643,7 @@ function paintFeed(d) {
   const queue = DeviceQueue.counts(S.user);
   $('#fside').innerHTML = `<div class="sbox plain"><div class="shead">On this device</div>
     <div class="srow"><strong class="sname">${queue.all.length} in queue</strong>${tabButton('queue','View')}</div>
-    <p class="muted">${queue.need ? `${queue.need} waiting for your next step.` : S.user.oneClick ? `1-click apply is on. ${DeviceQueue.sentToday(S.user)} of ${s.dailyCap} sent today.` : 'Jobs are prepared while this tab is visible. Nothing is sent until you press Apply.'}</p></div>
+    <p class="muted">${queue.need ? `${queue.need} waiting for your next step.` : S.user.oneClick ? `1-click apply is on. ${DeviceQueue.sentToday(S.user)} of ${s.dailyCap} sent today.` : `Jobs are prepared while this tab is ${Extension.connected() ? 'open' : 'visible'}. Nothing is sent until you press Apply.`}</p></div>
     <div class="sbox plain"><div class="shead">Application details ${tabButton('profile','Edit','ghost')}</div>
       ${esc(fullName(S.user))}<p class="muted">${S.user.resumes.length ? `${S.user.resumes.length} résumé${S.user.resumes.length===1?'':'s'} on this device` : 'Add a résumé to reuse your details across jobs.'}</p>
       ${tabButton('resumes',S.user.resumes.length?'Manage résumés':'Add résumé')}</div>
