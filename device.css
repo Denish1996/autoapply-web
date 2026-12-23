@@ -23,8 +23,20 @@ button:disabled,.online-only[aria-disabled=true] {cursor:not-allowed;opacity:.55
 #view .form label, .modal label {min-width:0;max-width:100%}
 #view form.card>label.f,#view details>label.f {margin:14px 0}
 .form input,.modal label input {min-width:0}
-#resumeForm .check {display:flex;align-items:center;gap:7px;margin:12px 0}
-#resumeForm .check input {width:auto;accent-color:var(--accent)}
+label.check {display:flex;align-items:flex-start;gap:9px;margin:12px 0;font-size:13px;cursor:pointer}
+label.check input {width:16px;height:16px;margin:2px 0 0;flex:none;accent-color:var(--accent)}
+label.check span {min-width:0;font-weight:500}
+label.check small {display:block;font-weight:400;font-size:12px;line-height:1.45;color:var(--muted);margin-top:2px}
+.checks {margin:10px 0 18px}
+.past-employers {margin:4px 0 14px}
+.oneclick {display:inline-block;border-radius:5px;padding:0 6px;background:var(--accent-soft);color:var(--accent);font-weight:600}
+.needs {display:grid;gap:16px;margin:0 0 20px}
+.needs fieldset {border:0;margin:0;padding:0;min-width:0}
+.needs legend {padding:0 0 6px;font-weight:500;font-size:13px}
+.choices {display:grid;gap:7px}
+.choices label.check {margin:0;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}
+.choices label.check:has(input:checked) {border-color:var(--accent);background:var(--accent-soft)}
+.need-agree {padding:11px;border:1px solid var(--line);border-radius:9px}
 .linked-fields {margin-top:16px;grid-template-columns:repeat(2,minmax(0,1fr))}
 label input[type=file] {max-width:100%;overflow:hidden}
 input[type=file]::file-selector-button {background:var(--chip);border:0;border-radius:6px;color:var(--ink);padding:7px 10px;font:inherit;margin-right:10px;cursor:pointer}

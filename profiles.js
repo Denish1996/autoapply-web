@@ -56,13 +56,13 @@ VIEWS.profile = v => {
   const person = S.user;
   const revision = person.settingsRevision;
   v.innerHTML = `<div class="page-head"><h1>Profile</h1><div class="row">${tabButton('setup','Application setup','primary')}${tabButton('preferences','Job preferences')}${tabButton('device','Device data')}</div></div>
-    <p class="sub">Saved only in this browser. Use a private device. Never add account passwords, verification codes or government ID numbers.</p>
+    <p class="sub">Saved only in this browser. Use a private device. Never add passwords, verification codes or government ID numbers here.</p>
     <form id="profileEdit">
     ${PROFILE_SECTIONS.map(([title,description,fields])=>`<section class="card"><h2>${esc(title)}</h2>
       ${description ? `<p class="muted">${esc(description)}</p>` : ''}
       <div class="form">${fields.map(field=>inputFor(field)).join('')}</div></section>`).join('')}
     <section class="card"><div class="row"><h2>Saved answers</h2><span class="spacer"></span><button class="btn sm" id="addAnswer" type="button">＋ Add answer</button></div>
-    <p class="muted">Reusable responses appear beside matching questions. On a supported direct form, you review each answer before sending.</p>
+    <p class="muted">Reused whenever an employer asks the same question, including in 1-click applications. Answers you give while applying are added here.</p>
     <div id="answerList">${person.answers.map(answerRow).join('')}</div></section>
     <div class="row save-actions"><button class="btn primary" type="submit">Save profile</button>${tabButton('resumes','Read a résumé instead')}</div>
     </form>`;
@@ -87,19 +87,30 @@ VIEWS.profile = v => {
     } catch (error) { fail(error); }
   };
 };
+/** How much AutoApply does by itself. Everything is off until the applicant turns it on. */
+const automation = [
+  ['oneClick','1-click apply','Press Apply once. AutoApply fills in and sends the application, and asks only when an answer is missing. “Why this job?” questions use text from that job’s cover letter.'],
+  ['autoSubmit','Press Submit for me on employer pages','On sites that need the bookmark button, it submits once every required field is filled and no security check is left. You get five seconds to stop it.'],
+  ['autopilot','Autopilot','While Jobs is open, apply to confirmed-open 1-click jobs that match your current role or résumé titles, up to the daily limit. Needs 1-click apply and a résumé.']
+];
+const automationChecks = (person, ids, fallback = false) => automation.filter(([id])=>ids.includes(id)).map(([id,label,help])=>
+  `<label class="check"><input type="checkbox" name="${id}" ${person[id] ?? fallback ? 'checked' : ''}><span>${label}<small>${help}</small></span></label>`).join('');
 VIEWS.preferences = v => {
   const pref = S.user.search;
   const owner = S.userId;
-  v.innerHTML = `<h1>Job preferences</h1><p class="sub">These preferences stay on this device. Saving them does not select jobs or approve an application.</p>
+  v.innerHTML = `<h1>Job preferences</h1><p class="sub">These preferences stay on this device.</p>
     <form class="card" id="preferencesEdit">
+      <h2>Applying</h2>
+      <div class="checks">${automationChecks(S.user,['oneClick','autoSubmit','autopilot'])}</div>
+      <h2>Search</h2>
       <label class="f"><span>Saved searches</span><input id="keywords" maxlength="300" placeholder="Business Analyst, Project Coordinator" value="${esc(pref.keywords.join(', '))}"><small>Separate terms with commas. Clear the Jobs search bar to browse these.</small></label>
       <label class="f"><span>Exclude words</span><input id="skipTerms" maxlength="600" value="${esc(pref.titleExclude.join(', '))}"></label>
       <label class="f"><span>Exclude employers</span><input id="skipEmployers" maxlength="600" value="${esc(pref.skipCompanies.join(', '))}"></label>
       <div class="form">
         <label class="f"><span>Minimum title fit for Top matches (%)</span><input id="titleFit" type="number" min="1" max="100" required value="${pref.minScore}"></label>
-        <label class="f"><span>Daily limit for direct submissions</span><input id="dailyCap" type="number" min="1" max="50" required value="${pref.dailyCap}"></label>
+        <label class="f"><span>Applications AutoApply may send per day</span><input id="dailyCap" type="number" min="1" max="50" required value="${pref.dailyCap}"></label>
       </div>
-      <p class="muted">Title fit compares your profile role and résumé targets with a posting title. It isn’t a qualification assessment. Direct submissions always require approval.</p>
+      <p class="muted">Title fit compares your profile role and résumé targets with a posting title. It isn’t a qualification assessment.</p>
       <div class="row"><button class="btn primary">Save preferences</button>
       ${S.user.hidden.length ? button('restore','Restore hidden jobs') : ''}</div>
     </form>`;
@@ -107,8 +118,11 @@ VIEWS.preferences = v => {
     event.preventDefault();
     const search = {keywords:csvWords($('#keywords').value),titleExclude:csvWords($('#skipTerms').value),skipCompanies:csvWords($('#skipEmployers').value),
       minScore:$('#titleFit').valueAsNumber, dailyCap:$('#dailyCap').valueAsNumber};
+    const chosen = Object.fromEntries(automation.map(([id])=>[id,event.target.elements[id].checked]));
+    if (chosen.autopilot && !chosen.oneClick) return toast('Turn on 1-click apply to use Autopilot.',true);
     try {
-      await Desk.change(owner,p=>{ p.search = search; });
+      await Desk.change(owner,p=>{ Object.assign(p,chosen,{search}); });
+      if (owner === S.userId) DeviceQueue.wake();
       toast('Saved on this device.');
     } catch (error) { fail(error); }
   };

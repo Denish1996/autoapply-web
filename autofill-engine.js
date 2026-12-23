@@ -1,9 +1,10 @@
 // The AutoApply button. This function is copied into a bookmark and runs on the
-// employer's page only when the applicant presses it. It holds no personal data,
-// evaluates no remote code, never presses Submit and never touches passwords,
-// CAPTCHAs or consent boxes. Labels go to bridge.html; answers come back once.
+// employer's page only when the applicant presses it. It holds no personal data and
+// evaluates no remote code. Labels go to bridge.html; answers come back once. It
+// presses Submit only when the applicant switched that on, nothing required is left
+// and no security check is waiting. CAPTCHAs and emailed codes are never touched.
 function AutoApplyEngine(bridge) {
-  const VERSION = 1;
+  const VERSION = 2;
   if (window.__autoApplyButton) return window.__autoApplyButton();
   const home = new URL(bridge).origin;
   const doc = document;
@@ -77,12 +78,15 @@ function AutoApplyEngine(bridge) {
   });
   const marked = node => /(?:^|[\s_-])required(?:$|[\s_-])/i.test(node?.getAttribute?.('class') || '');
   const needed = (el,label) => !!el.required || el.getAttribute('aria-required') === 'true' || /[*✱]|\(required\)/i.test(label) || [...(el.labels || [])].some(marked);
-  function scan() {
+  function finder() {
     const roots = [doc];
     for (let i = 0; i < roots.length && roots.length < 80; i++) {
       for (const el of roots[i].querySelectorAll('*')) if (el.shadowRoot && el !== panel?.host) roots.push(el.shadowRoot);
     }
-    const all = selector => roots.flatMap(root => [...root.querySelectorAll(selector)]);
+    return selector => roots.flatMap(root => [...root.querySelectorAll(selector)]);
+  }
+  function scan() {
+    const all = finder();
     const found = [];
     const used = new Set();
     const add = entry => {
@@ -116,7 +120,14 @@ function AutoApplyEngine(bridge) {
     }
     for (const set of groups.values()) for (const items of set.values()) {
       items.forEach(el => used.add(el));
-      if (items.length < 2) continue;
+      if (items.length < 2) {
+        // One tick box on its own is usually a consent.
+        const box = items[0];
+        if (box.type !== 'checkbox' || !(box.labels?.[0] || box.parentElement)?.getClientRects().length) continue;
+        const label = ownLabel(box) || around(up(box),new Set([box]));
+        add({kind:'agree',el:box,items,label,required:needed(box,label),options:[label.slice(0,160)],done:box.checked});
+        continue;
+      }
       const holders = items.map(el => el.labels?.[0] || (el.nodeName === 'INPUT' ? el.parentElement : el));
       if (!holders.some(el => el.getClientRects().length)) continue;
       const label = groupLabel(items,holders);
@@ -258,6 +269,10 @@ function AutoApplyEngine(bridge) {
   }
   async function fill(entry, answer) {
     if (entry.kind === 'combo' || entry.kind === 'pick') return choose(entry,answer.wants);
+    if (entry.kind === 'agree') {
+      if (!entry.el.checked) entry.el.click();
+      return entry.el.checked;
+    }
     if (entry.options) {
       const at = match(entry.options,answer.wants);
       if (at < 0) return false;
@@ -273,6 +288,52 @@ function AutoApplyEngine(bridge) {
     write(entry.el,answer.value);
     entry.el.blur();
     return !!tidy(entry.el.value);
+  }
+
+  // ---- moving on ----
+  const passwords = () => finder()('input[type=password]').filter(el => !el.disabled && !el.readOnly && visible(el));
+  const SEND = /^(?:(?:submit|send|complete|finish)(?: (?:my|your|the))?(?: (?:job )?application)?(?: now)?|apply(?: now| (?:for|to) (?:this|the) (?:job|position|role))?|submit and apply)$/;
+  const NEXT = /^(?:next(?: step| page)?|continue(?: application)?|save (?:and )?(?:continue|next)|proceed)$/;
+  const JOIN = /^(?:create (?:an |my |your )?(?:new )?account|sign up|register(?: now)?)$/;
+  const ENTER = /^(?:sign in|log ?in)$/;
+  /** The one button after the form that does this. None when there is any doubt. */
+  function control(test, entries) {
+    const fields = entries.map(entry => entry.el).concat(passwords());
+    const last = fields.reduce((a,b) => !a || a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? b : a,null);
+    const form = last?.closest('form');
+    const hits = finder()('button,input[type=submit],input[type=button],[role=button]').filter(el =>
+      !el.disabled && el.getAttribute('aria-disabled') !== 'true' && visible(el) &&
+      test.test(plain(el.nodeName === 'INPUT' ? el.value : el.getAttribute('aria-label') || el.textContent)) &&
+      (!last || form && (el.form === form || form.contains(el)) || last.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
+    const own = form ? hits.filter(el => el.form === form || form.contains(el)) : [];
+    const list = (own.length ? own : hits).filter((el,i,all) => !all.some(other => other !== el && el.contains(other)));
+    return list.length === 1 ? list[0] : null;
+  }
+  function onward(entries) {
+    const secret = passwords();
+    if (secret.length) return secret.some(el => !el.value) ? null : control(secret.length > 1 ? JOIN : ENTER,entries) || control(JOIN,entries) || control(SEND,entries) || control(NEXT,entries);
+    return control(SEND,entries) || control(NEXT,entries);
+  }
+  /** A security check the applicant has to complete before the form can go. */
+  function challenge() {
+    const all = finder();
+    if (all('[name=g-recaptcha-response],[name=h-captcha-response],[name=cf-turnstile-response]').some(el => el.value)) return false;
+    return all('iframe,.cf-turnstile').some(el => {
+      if (!visible(el) || el.getBoundingClientRect().width < 100) return false;
+      if (el.nodeName !== 'IFRAME') return true;
+      return /recaptcha\/(?:api2|enterprise)\/|hcaptcha\.com|challenges\.cloudflare\.com|arkoselabs\.com|funcaptcha\.com/.test(el.src) && !/size=invisible/.test(el.src);
+    });
+  }
+  /** Why the form cannot go yet, or '' when it can. */
+  function obstacle(entries) {
+    if (entries.some(entry => entry.required && !entry.done && !(entry.kind === 'file' && notes.get(entry.label) === 'done'))) return 'missing';
+    if (challenge()) return 'Complete the security check on the page, then submit.';
+    for (const form of new Set(entries.map(entry => entry.el.form).filter(form => form && !form.noValidate))) {
+      const bad = [...form.elements].find(el => el.willValidate && !el.validity.valid);
+      if (bad) return `Check this field first: ${labelOf(bad).slice(0,100)}`;
+    }
+    const wrong = entries.find(entry => entry.el.getAttribute('aria-invalid') === 'true');
+    return wrong ? `Check this field first: ${wrong.label.slice(0,100)}` : '';
   }
 
   // ---- talking to AutoApply ----
@@ -314,6 +375,7 @@ function AutoApplyEngine(bridge) {
   let running = false;
   let notes = new Map();
   let seen = '';
+  let waiting = null;
   function node(tag, attributes = {}, ...children) {
     const el = doc.createElement(tag);
     for (const [name,value] of Object.entries(attributes)) {
@@ -387,16 +449,90 @@ function AutoApplyEngine(bridge) {
     const open = now.filter(entry => !entry.done && !(entry.kind === 'file' && notes.get(entry.label) === 'done'));
     const must = open.filter(entry => entry.required);
     const rest = open.length - must.length;
-    const password = [...doc.querySelectorAll('input[type=password]')].some(visible);
+    const secret = passwords().some(el => !el.value);
+    const held = must.length ? '' : obstacle(now);
+    const target = must.length || secret ? null : onward(now);
+    waiting = must.length ? () => report(filled,reply,note) : null;
     show(node('p',{},node('strong',{},`Filled ${filled} ${filled === 1 ? 'field' : 'fields'}${reply?.person ? ` as ${reply.person}` : ''}.`),
-      ` ${must.length ? `${must.length} required ${must.length === 1 ? 'field needs' : 'fields need'} you:` : 'Check the form, then press the employer’s submit button yourself.'}`),
+      ` ${must.length ? `${must.length} required ${must.length === 1 ? 'field needs' : 'fields need'} you:` : held && held !== 'missing' ? held : target ? 'Nothing required is missing.' : 'Check the form, then press the employer’s button.'}`),
       must.length ? node('ul',{},...must.map(entry => node('li',{},node('button',{click:() => reveal(entry)},entry.label.length > 120 ? `${entry.label.slice(0,117).replace(/\s+\S*$/,'')}…` : entry.label,
         notes.get(entry.label) === 'yours' ? node('small',{},' · only you should answer this') : '')))) : null,
       rest ? node('p',{},node('small',{},`${rest} optional ${rest === 1 ? 'field is' : 'fields are'} blank.`)) : null,
-      password ? node('p',{},node('small',{},'This page asks for a password. AutoApply never fills those; let your browser save one.')) : null,
+      secret ? node('p',{},node('small',{},reply?.secret === 'none' ? 'This page asks for a password. Save one under Application setup and AutoApply fills it in next time.' : 'This page asks for a password. Type the one you use here.')) : null,
       note ? node('p',{},node('small',{},note)) : null,
       reply?.update ? node('p',{},node('small',{},'A newer button is available in AutoApply under Autofill button.')) : null,
-      row(button('Fill again',run),button('I submitted it',submitted,!must.length)));
+      row(target ? button(`Press “${tidy(target.value || target.textContent || target.getAttribute('aria-label')).slice(0,30)}”`,() => go(target),true) : null,
+        button(must.length ? 'Fill again' : 'Check again',run),button('I submitted it',() => submitted(),!must.length && !target)));
+  }
+  /** A short pause the applicant can stop, by the panel or by touching the page. */
+  async function countdown(label) {
+    const halt = event => { if (event.isTrusted && !event.composedPath().includes(panel?.host)) stopped = true; };
+    const kinds = ['pointerdown','keydown'];
+    kinds.forEach(name => doc.addEventListener(name,halt,true));
+    let now = false;
+    try {
+      for (let left = 5; left > 0 && !stopped && !now; left--) {
+        show(node('p',{},node('strong',{},'Everything is filled in. '),`Pressing “${label}” in ${left}…`),
+          row(button('Stop',() => { stopped = true; }),button('Now',() => { now = true; },true)));
+        for (let part = 0; part < 10 && !stopped && !now; part++) await wait(100);
+        while (doc.hidden && !stopped) await wait(300);
+      }
+    } finally { kinds.forEach(name => doc.removeEventListener(name,halt,true)); }
+    return !stopped;
+  }
+  /** Goes on by itself when AutoApply said so and nothing is in the way. */
+  async function advance(filled, reply) {
+    const target = await until(() => {
+      const now = scan();
+      return !obstacle(now) && onward(now);
+    },4000);
+    if (!target) return false;
+    const label = tidy(target.value || target.textContent || target.getAttribute('aria-label')).slice(0,40);
+    if (!await countdown(label)) {
+      stopped = false;
+      report(filled,reply,'Stopped. Nothing was sent.');
+      return true;
+    }
+    if (!target.isConnected || obstacle(scan())) return false;
+    await go(target);
+    return true;
+  }
+  const thanked = () => thanks.test(doc.body.innerText.slice(0,20000));
+  /** Presses the employer's button once, then says what the page did. */
+  async function go(target) {
+    const before = scan();
+    const old = new Set(before.map(entry => entry.label));
+    const already = thanked();
+    const account = passwords().length > 0;
+    seen = '';
+    running = true;
+    show(node('p',{},'Waiting for the employer’s page…'));
+    if (/^(?:BUTTON|INPUT)$/.test(target.nodeName)) target.click();
+    else press(target);
+    const outcome = await until(() => {
+      const now = scan();
+      if (thanked() && (!already || !now.length)) return 'sent';
+      if (now.length ? !now.some(entry => old.has(entry.label)) : before.length || !target.isConnected) return now.length ? 'step' : 'gone';
+      return '';
+    },15000);
+    running = false;
+    if (!panel) return;
+    if (outcome === 'sent') return finished();
+    if (outcome === 'step') return step();
+    if (outcome === 'gone') {
+      await wait(1500);
+      if (thanked()) return finished();
+      if (account) return show(node('p',{},'Account step done. If the employer emailed you a code or link, use it now, then continue here.'),row(button('Continue',run,true)));
+      const final = control(SEND,[]);
+      return final ? show(node('p',{},'Last step. Look over the summary, then send it.'),row(button(`Press “${tidy(final.value || final.textContent).slice(0,30)}”`,() => go(final),true),button('I submitted it',() => submitted())))
+        : show(node('p',{},'The form has closed. If the page says your application arrived, save it.'),row(button('Save and open next job',() => submitted(true),true),button('Check again',run)));
+    }
+    report(0,null,'The page has not moved on yet. Look for a highlighted field, a message or a security check.');
+  }
+  function step() {
+    waiting = null;
+    seen = signature(scan());
+    show(node('p',{},'A new step is open.'),row(button('Fill this step',run,true)));
   }
   const problem = error => ({
     popup:'Your browser blocked the AutoApply window. Press Continue to open it.',
@@ -410,19 +546,22 @@ function AutoApplyEngine(bridge) {
     try {
       const entries = scan();
       const empty = entries.filter(entry => !entry.done);
-      if (!entries.length || !empty.length) {
+      const secret = passwords().filter(el => !el.value);
+      if (!empty.length && !secret.length) {
         const frame = [...doc.querySelectorAll('iframe')].find(item => {
           try { return formHosts.test(new URL(item.src).hostname) && exists(item); }
           catch { return false; }
         });
         if (frame) return show(node('p',{},'The form on this page belongs to ',node('strong',{},new URL(frame.src).hostname),'. Open it directly, then press the AutoApply button again.'),
           row(node('a',{class:'b p',href:frame.src},'Open the form')));
-        if (!entries.length && thanks.test(doc.body.innerText.slice(0,20000))) return finished();
-        return show(node('p',{},entries.length ? 'Every field on this page already has an answer.' : 'No form fields here yet. Open the application form, then press the AutoApply button again.'),
-          row(button('Check again',run),button('I submitted it',submitted)));
+        if (!entries.length && thanked()) return finished();
+        const target = !obstacle(entries) && onward(entries);
+        return show(node('p',{},obstacle(entries) || (entries.length ? 'Every field on this page already has an answer.' : target ? 'Nothing to fill in here.' : 'No form fields here yet. Open the application form, then press the AutoApply button again.')),
+          row(target ? button(`Press “${tidy(target.value || target.textContent || target.getAttribute('aria-label')).slice(0,30)}”`,() => go(target),true) : null,
+            button('Check again',run),button('I submitted it',() => submitted())));
       }
       show(node('p',{},'Getting your details from AutoApply…'));
-      const reply = await ask({type:'form',page:page(),fields:empty.map(entry => ({kind:entry.kind === 'pick' ? 'combo' : entry.kind,type:entry.type || '',
+      const reply = await ask({type:'form',page:page(),passwords:secret.length > 2 ? 0 : secret.length,fields:empty.map(entry => ({kind:entry.kind === 'pick' ? 'combo' : entry.kind,type:entry.type || '',
         label:entry.label,hint:entry.hint || '',placeholder:entry.placeholder || '',autocomplete:entry.autocomplete || '',max:entry.max || 0,
         accept:entry.accept || '',required:!!entry.required,options:(entry.options || []).slice(0,60).map(text => text.slice(0,160))}))});
       if (reply.type !== 'answers') return show(node('p',{},reply.note || 'Nothing was filled.'),row(button('Try again',run,true)));
@@ -431,12 +570,14 @@ function AutoApplyEngine(bridge) {
       const files = reply.files || [];
       const answers = reply.fills || [];
       const total = files.length + answers.length;
+      const secretWord = reply.password;
+      delete reply.password;
       let handled = 0;
       let filled = 0;
-      const step = () => show(node('p',{},`Filling in ${reply.person || 'your details'}…`),
+      const paint = () => show(node('p',{},`Filling in ${reply.person || 'your details'}…`),
         node('div',{class:'bar'},Object.assign(node('i'),{style:`width:${total ? Math.round(handled / total * 100) : 100}%`})),
         row(button('Stop',() => { stopped = true; })));
-      step();
+      paint();
       for (const file of files) {
         if (stopped) break;
         const entry = empty[file.i];
@@ -447,7 +588,7 @@ function AutoApplyEngine(bridge) {
           }
         } catch { /* Listed as unfilled below. */ }
         handled++;
-        step();
+        paint();
         await wait(file.kind === 'resume' ? 1600 : 300);
       }
       for (const answer of answers) {
@@ -460,38 +601,54 @@ function AutoApplyEngine(bridge) {
         if (!entry || entry.done) continue;
         try { if (await fill(entry,answer)) filled++; }
         catch { /* Listed as unfilled below. */ }
-        step();
+        paint();
         await wait(40);
+      }
+      if (secretWord && !stopped) for (const el of passwords()) {
+        if (el.value) continue;
+        write(el,secretWord);
+        el.dispatchEvent(new FocusEvent('blur'));
+        if (el.value) filled++;
       }
       const halted = stopped;
       stopped = false;
+      if (reply.auto && !halted) {
+        show(node('p',{},'Checking the form…'));
+        if (await advance(filled,reply)) return;
+        stopped = false;
+      }
       report(filled,reply,halted ? 'Stopped. Nothing else was filled.' : '');
     } catch (error) {
       if (panel) show(node('p',{},problem(error)),row(button(error.message === 'popup' ? 'Continue' : 'Try again',run,true)));
     } finally { running = false; }
   }
   function finished() {
-    show(node('p',{},node('strong',{},'This looks submitted. '),'Save it to your AutoApply tracker?'),
-      row(button('Save as applied',submitted,true),button('Not yet',() => report(0))));
+    seen = '';
+    show(node('p',{},node('strong',{},'Application sent. '),'Record it in AutoApply.'),
+      row(button('Save and open next job',() => submitted(true),true),button('Save only',() => submitted()),button('Not sent yet',() => report(0))));
   }
-  async function submitted() {
+  async function submitted(next = false) {
     show(node('p',{},'Saving in AutoApply…'));
     try {
-      const reply = await ask({type:'submitted',page:page()});
-      show(node('p',{},reply.note || 'Saved.'),row(button('Close',close,true)));
+      const reply = await ask({type:'submitted',page:page(),next});
+      if (reply.type === 'saved' && /^https:\/\//.test(reply.next?.url || '')) {
+        show(node('p',{},`${reply.note || 'Saved.'} Opening ${reply.next.title || 'the next job'}…`));
+        return location.assign(reply.next.url);
+      }
+      show(node('p',{},`${reply.note || 'Saved.'}${next && reply.type === 'saved' ? ' No other job is waiting.' : ''}`),row(button('Close',close,true)));
     } catch (error) {
-      show(node('p',{},problem(error)),row(button(error.message === 'popup' ? 'Continue' : 'Try again',submitted,true)));
+      show(node('p',{},problem(error)),row(button(error.message === 'popup' ? 'Continue' : 'Try again',() => submitted(next),true)));
     }
   }
   const watcher = setInterval(() => {
     if (running || !panel || doc.hidden || !seen) return;
     const now = scan();
-    if (!now.length && thanks.test(doc.body.innerText.slice(0,20000))) {
-      seen = '';
+    // The applicant answered the last open question, so offer the button.
+    if (waiting && now.length && obstacle(now) !== 'missing') return waiting();
+    if (!now.length && thanked()) {
       finished();
     } else if (now.length && signature(now) !== seen && now.filter(entry => !entry.done).length > 1 && !now.some(entry => seen.includes(entry.label))) {
-      seen = signature(now);
-      show(node('p',{},'A new step is open.'),row(button('Fill this step',run,true)));
+      step();
     }
   },1500);
   window.__autoApplyButton = run;

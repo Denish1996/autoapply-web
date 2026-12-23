@@ -16,7 +16,7 @@ const FreshJobs = (() => {
     return time >= Date.UTC(2000, 0) && time <= Date.now() + 5 * 60000 ? time : 0;
   };
   const dateOf = (job, current) => {
-    if (current) return { time: validDate(current.published), label: current.label || 'Posted' };
+    if (current) return { time: validDate(current.published), label: current.label || 'Posted', ...(current.estimated ? {estimated:true} : {}) };
     const time = validDate(job.postedAt);
     const found = validDate(job.foundAt) || validDate(job.createdAt);
     // Legacy feed responses substitute a local timestamp when the board has no date.
@@ -42,7 +42,19 @@ const FreshJobs = (() => {
       return { source, id, single: true, key: `${source}:${board}:${id}`,
         url: `https://${host}/wday/cxs/${host.split('.')[0]}/${encodeURIComponent(site)}${id}` };
     }
+    if (source === 'manatal') {
+      // The board has no posting dates, but it can list what was added since a date.
+      if (!/^[\w-]{1,120}$/.test(board) || !safeId(id)) return null;
+      const days = [1,3,7].includes(job.checkDays) ? job.checkDays : 30;
+      const since = new Date(Date.now() - days * day).toISOString().slice(0,19) + 'Z';
+      return { source, id, days, key: `manatal:${board.toLowerCase()}:${days}`,
+        url: `https://api.manatal.com/open/v3/career-page/${encodeURIComponent(board)}/jobs/?created_at__gte=${encodeURIComponent(since)}&page_size=100` };
+    }
     if (!safeId(board) || !safeId(id)) return null;
+    if (source === 'recruitee') {
+      if (!/^[a-z\d][a-z\d-]{0,62}$/i.test(board)) return null;
+      return { source, key:`recruitee:${board.toLowerCase()}`, id, url:`https://${board.toLowerCase()}.recruitee.com/api/offers/` };
+    }
     const slug = encodeURIComponent(board);
     const key = `${source}:${board.toLowerCase()}`;
     if (source === 'greenhouse') return { source, key, id, url: `https://boards-api.greenhouse.io/v1/boards/${slug}/jobs` };
@@ -99,6 +111,25 @@ const FreshJobs = (() => {
         }
         complete = list.size === data.jobs.length && !data.next && !data.paging;
         break;
+      case 'recruitee':
+        for (const item of data.offers) {
+          if (item.status && item.status !== 'published') continue;
+          const extra = { countries: [item.country_code], deadline: item.close_at };
+          const published = text(item.published_at).replace(/^(\S+) (\S+) UTC$/, '$1T$2Z');
+          // Links use the slug and the daily index uses the number.
+          add(item.id, item.title, '', published, extra);
+          add(item.slug, item.title, '', published, extra);
+        }
+        complete = list.size > 0;
+        break;
+      case 'manatal':
+        for (const item of data.results) {
+          add(item.hash, item.position_name, '', Date.now() - ref.days * day + 2 * 3600000, {
+            label: ref.days === 1 ? 'Posted in the past day' : `Posted in the past ${ref.days} days`, estimated: true
+          });
+        }
+        // Older jobs are left out of this list, so a missing one is unknown, not closed.
+        return { list, complete: false, at: Date.now() };
       case 'smartrecruiters':
         for (const item of data.content) {
           add(item.id, item.name, '', item.releasedDate, { countries: [item.location?.country] });

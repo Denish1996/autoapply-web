@@ -4,16 +4,17 @@
 
 ## How it works
 
-1. **Sign in or create an account.** New accounts confirm their email first. If an older password does not work, use **Forgot password**. Existing profiles that your account may see appear under **Applying as**. **Application setup** collects contact details, a résumé and common screening answers once.
-2. **Find jobs and queue them.** Select a title to read the posting in AutoApply. The queue prepares each job (résumé, answers and a letter written from that employer’s posting) while the tab is visible and online. Leaving pauses it; returning resumes it. **Stop** holds until you press **Resume**.
-3. **Fill the employer’s form with the Autofill button.** This is a bookmark, set up once under **Autofill button**. Open the application, press it, and it fills the empty fields it is sure about, attaches the résumé and letter, and lists required fields that are left. New employer questions appear under **For you**; answer once and they fill next time.
-4. **Review and submit on the employer’s site.** Then choose **I submitted it** so the tracker is right. For supported [Worklittle](https://docs.worklittle.com/business/api/public-job-board) boards, **Send application** submits directly after you approve the exact fields.
+1. **Sign in or create an account.** New accounts confirm their email first. If an older password does not work, use **Forgot password**. Existing profiles that your account may see appear under **Applying as**. **Application setup** collects contact details, a résumé, common screening answers and how much AutoApply may do by itself, once.
+2. **1-click apply.** Jobs with this badge are with employers whose hiring system has a public application API: [Recruitee](https://docs.recruitee.com/reference/intro-to-careers-site-api), [Manatal](https://developers.manatal.com) and [Worklittle](https://docs.worklittle.com/business/api/public-job-board). **Apply** reads the form, fills it from the profile and résumé, writes a letter from that posting and sends it from the browser. If a required answer is missing it asks once, then sends. If the employer’s system refuses, the job moves to the employer’s own page. **Apply to top** does this for several jobs, and **Autopilot** (off by default) for good title matches while Jobs is open. The daily limit applies to all of them. The queue runs while the tab is visible and online. Leaving pauses it; returning resumes it. **Stop** holds until you press **Resume**.
+3. **Every other employer: one press on their page.** Greenhouse, Lever, Ashby, Workday and similar systems accept applications only on their own pages. The **Autofill button** is a bookmark, set up once. Press it on the form and it fills the empty fields it is sure about and attaches the résumé and letter. With **Press Submit for me** on, it then counts down five seconds and submits, provided nothing required is missing and no security check is waiting. New employer questions appear under **For you**; answer once and they fill next time.
+4. **Save and open next job** records the application and goes to the next one that is waiting.
 
 ## What stays with the applicant
 
-- The button never presses Submit and never fills passwords, CAPTCHAs, consent boxes, or identity and equal-opportunity questions.
+- CAPTCHAs and emailed codes or links. AutoApply does not solve, bypass or read them.
+- Consent boxes and voluntary diversity questions, unless you saved a standing answer in **Application setup**. Marketing consent, background checks and signatures are always left to you.
 - Work authorization and sponsorship are filled only when the posting’s country matches the saved one and the question is clear.
-- Use a separate password for each employer, saved by your browser. AutoApply never keeps or reuses your sign-in password.
+- Employer accounts. If you choose to, AutoApply keeps one password for them (it can be the one you sign in with), encrypted in this browser, and the button fills it in on sign-up and sign-in pages. It goes only to known hiring systems for a job you are tracking, or to a site you approve once. Reusing a password means one employer’s data breach affects every account with it; a password you use nowhere else is safer.
 - Open your inbox before requesting a verification email. **Waiting for an email** saves your place; use **Resend** on the employer’s site if the link expired. AutoApply does not read email.
 - Some employer sites block bookmarks like this one. Every job panel has the same details ready to copy.
 
@@ -21,7 +22,7 @@
 
 `bridge.html` answers the button. It opens in a small window, checks which site is asking, and asks you before sharing details with a site it does not recognize. Its content policy blocks all network requests. The bookmark holds no personal data.
 
-Profiles, résumés and the queue are stored per account in the current browser and do not sync. **Device data and backup** exports everything, including résumé files, for import on another device. The export is not encrypted. Sign out on a shared device; clearing site data deletes local copies. The last account used in a browser can open its saved data offline.
+Profiles, résumés and the queue are stored per account in the current browser and do not sync. **Device data and backup** exports everything, including résumé files, for import on another device. The export is not encrypted and leaves out the employer password. Sign out on a shared device; clearing site data deletes local copies. The last account used in a browser can open its saved data offline.
 
 Admin access comes from Supabase Auth’s server-managed `app_metadata`, never from editable profile fields. Admins get a link to manage accounts in Supabase.
 

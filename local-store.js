@@ -57,6 +57,20 @@ const Desk = (() => {
   const get = id => read('people', store => store.get(id));
   const list = () => read('people', store => store.getAll());
   const file = (id, resume) => read('files', store => store.get(fileKey(id, resume)));
+  // One small value kept beside the files, never inside a profile, backup or message.
+  const secret = id => read('files', store => store.get(fileKey('vault',id)));
+  async function keepSecret(id, value) {
+    const db = await open();
+    requireAccount();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction('files','readwrite');
+      const files = tx.objectStore('files');
+      if (value === undefined) files.delete(fileKey('vault',id));
+      else files.put(value,fileKey('vault',id));
+      tx.oncomplete = () => resolve();
+      tx.onabort = tx.onerror = () => reject(tx.error || new Error('Could not save on this device.'));
+    });
+  }
   function blank(id = key()) {
     return {
       id, revision:0, profile:{location:{},links:{}}, answers:[], resumes:[],
@@ -160,5 +174,5 @@ const Desk = (() => {
       })))})));
     } finally { legacy.close(); }
   }
-  return {bind, close, permitted, accountKey, pref, blank, change, first, get, file, key, list, current, select, listen, priorDevice};
+  return {bind, close, permitted, accountKey, pref, blank, change, first, get, file, secret, keepSecret, key, list, current, select, listen, priorDevice};
 })();

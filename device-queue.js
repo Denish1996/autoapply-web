@@ -6,7 +6,10 @@ const DeviceQueue = (() => {
   const usable = () => navigator.onLine && document.visibilityState === 'visible';
   const jobsFor = person => person.jobs.filter(j => work.has(j.state) || waiting.has(j.state));
   const sameDay = at => at && new Date(at).toDateString() === new Date().toDateString();
-  const sentToday = person => person.jobs.filter(j => j.state === 'submitted' && sameDay(j.submittedAt)).length;
+  // Applications AutoApply sent itself today, including any without a receipt yet.
+  const sentToday = person => person.jobs.filter(j => (['sending','check'].includes(j.state) || j.state === 'submitted' && j.receipt) &&
+    sameDay(j.sentAt || j.submittedAt)).length;
+  const direct = item => !!ApplicationKit.direct(item);
   const touched = (item, changes) => Object.assign(item,changes,{updated:Date.now()});
   let owner;
   let active;
@@ -85,39 +88,52 @@ const DeviceQueue = (() => {
     if (!active && person.jobs.some(j => work.has(j.state))) wake();
     else changed();
   }
-  function enqueue(person, rows) {
+  function track(person, item) {
+    if (!person.batch.includes(item.id)) person.batch.push(item.id);
+  }
+  /** auto: the applicant pressed Apply, so a complete 1-click form may be sent. */
+  function enqueue(person, rows, auto = false, pilot = false) {
     const found = [];
     if (!person.jobs.some(j => work.has(j.state))) person.batch = [];
     for (const row of rows) {
       const next = ApplicationKit.job(row);
       const prior = person.jobs.find(j => j.identity === next.identity);
       if (prior) {
+        if (auto && direct(prior) && !prior.auto) {
+          prior.auto = true;
+          if (['ready','review'].includes(prior.state) && !prior.refused) {
+            touched(prior,{state:'queued',approval:null,spec:null,note:''});
+            track(person,prior);
+          }
+        }
         found.push(prior);
         continue;
       }
       if (person.jobs.filter(j=>work.has(j.state)).length >= 100) throw new Error('Finish the current batch before adding more than 100 jobs.');
+      if (auto && direct(next)) next.auto = true;
+      if (pilot) next.pilot = Date.now();
       person.jobs.push(next);
       person.batch.push(next.id);
       found.push(next);
     }
     return found;
   }
-  async function add(rows) {
+  async function add(rows, {auto = false, pilot = false} = {}) {
     const id = owner;
     let selected;
     let size;
     const saved = await Desk.change(id,person => {
       if (id !== owner || Desk.current() !== id) throw new Error('Profile changed. Check the selected person.');
       const before = person.jobs.length;
-      selected = enqueue(person,rows);
+      selected = enqueue(person,rows,auto,pilot);
       size = person.jobs.length - before;
     });
     if (id !== owner) return;
     if (size) {
-      const note = saved.stopped ? 'Queue stopped. Press Resume when ready.' : !usable() ? 'Saved on this device. Processing resumes when you return online.' : 'Preparing on this device.';
+      const note = saved.stopped ? 'Queue stopped. Press Resume when ready.' : !usable() ? 'Saved on this device. Processing resumes when you return online.' : auto && saved.oneClick ? 'Filling in and sending. You can keep browsing.' : 'Preparing on this device.';
       message(`${size} ${size === 1 ? 'job' : 'jobs'} queued`,note);
-      wake();
     } else message('Already tracked','No duplicate was added.');
+    wake();
     return selected[0]?.id;
   }
   function edit(id, callback) {
@@ -135,7 +151,7 @@ const DeviceQueue = (() => {
     await edit(id,(item,person) => {
       if (cancelled || person.stopped) throw new Error('Resume the queue first.');
       if (item.state !== 'review' || !item.spec || item.spec.revision !== person.settingsRevision ||
-          JSON.stringify(item.spec) !== snapshot || !ApplicationKit.provider(item.url).endpoint) {
+          JSON.stringify(item.spec) !== snapshot || !direct(item)) {
         throw new Error('Details changed. Review this role again.');
       }
       if (sentToday(person) >= person.search.dailyCap) throw new Error('Daily limit reached. Try again tomorrow.');
@@ -146,6 +162,35 @@ const DeviceQueue = (() => {
       if (!person.jobs.some(j => j.id !== id && work.has(j.state))) person.batch = [id];
       else if (!person.batch.includes(id)) person.batch.push(id);
     });
+    wake();
+  }
+  /** Saves the missing answers for one application, then lets it continue. */
+  async function answer(id, {replies = {}, profile = {}, keep = [], resume = null} = {}) {
+    const personId = owner;
+    await Desk.change(personId,(person,storage) => {
+      if (personId !== owner || personId !== Desk.current()) throw new Error('Profile changed.');
+      const item = person.jobs.find(job => job.id === id);
+      if (!item || item.state !== 'details') throw new Error('This application changed. Open it again.');
+      let general = Object.keys(profile).length > 0;
+      Object.assign(person.profile,profile);
+      if (resume) {
+        for (const other of person.resumes) other.isDefault = false;
+        person.resumes.push({...resume.record,isDefault:true});
+        storage.put(resume.record.id,resume.file);
+        general = true;
+      }
+      for (const entry of keep) {
+        const known = person.answers.find(saved => FormAnswers.key(saved.question) === FormAnswers.key(entry.question));
+        if (known) known.answer = entry.answer;
+        else person.answers.push(entry);
+        general = true;
+      }
+      item.replies = {...item.replies,...replies};
+      if (person.oneClick) item.auto = true;
+      if (general) invalidate(person);
+      if (item.state !== 'queued') touched(item,{state:'queued',approval:null,spec:null,note:''});
+      track(person,item);
+    },{blobs:!!resume});
     wake();
   }
   function invalidate(person) {
@@ -173,7 +218,8 @@ const DeviceQueue = (() => {
   }
   async function process(run,person,item) {
     const signal = run.controller.signal;
-    const approval = item.state === 'approved' ? item.approval : null;
+    let approval = item.state === 'approved' ? item.approval : null;
+    let sender;
     const revision = person.settingsRevision;
     const attempt = Desk.key();
     run.item = item.id;
@@ -191,16 +237,31 @@ const DeviceQueue = (() => {
     const stillMine = current => current.attempt === attempt && ['preparing','approved'].includes(current.state);
     let result;
     try {
-      result = await ApplicationKit.prepare(claimed,item,signal);
+      result = {tries:0,...await ApplicationKit.prepare(claimed,item,signal)};
     } catch (error) {
       guard(run);
-      result = {state:'ready',note:'Could not verify this listing. Check the original site before applying.',spec:null};
+      const tries = (item.tries || 0) + 1;
+      if (item.auto && !approval && tries < 3) {
+        run.wait = 5000 * tries;
+        result = {state:'queued',tries,note:'The employer’s system did not answer. Trying again shortly.',spec:null};
+      } else result = {state:'ready',tries:0,note:'Could not verify this listing. Check the original site before applying.',spec:null};
     }
     guard(run);
+    result.capped = false;
+    // Pressing Apply was the go-ahead. It covers complete forms only, within the daily limit.
+    if (!approval && item.auto && claimed.oneClick === true && result.state === 'review' && !item.refused) {
+      if (sentToday(claimed) < claimed.search.dailyCap) {
+        approval = JSON.stringify(result.spec);
+        sender = 'auto';
+      } else {
+        result.capped = true;
+        result.note = `Ready. Your daily limit of ${claimed.search.dailyCap} is reached, so it goes out tomorrow when you open AutoApply.`;
+      }
+    }
     let body;
     if (approval && result.state === 'review' && approval === JSON.stringify(result.spec) &&
-        Date.now()-item.approvedAt < 10*60000 && sentToday(claimed) < claimed.search.dailyCap) {
-      try { body = await ApplicationKit.payload(claimed,item,signal); }
+        (sender || Date.now()-item.approvedAt < 10*60000) && sentToday(claimed) < claimed.search.dailyCap) {
+      try { body = await ApplicationKit.payload(claimed,{...item,spec:result.spec},signal); }
       catch {
         guard(run);
         result = {state:'details',note:'Check your saved résumé and profile before sending.',spec:null};
@@ -208,7 +269,7 @@ const DeviceQueue = (() => {
     }
     guard(run);
     if (!body) {
-      if (approval && result.state === 'review') result.note = 'Check the current details, daily limit and employer before approving again.';
+      if (approval && !sender && result.state === 'review') result.note = 'Check the current details, daily limit and employer before approving again.';
       await update(current => {
         if (!stillMine(current)) return false;
         touched(current,{...result,approval:null,attempt:null});
@@ -216,26 +277,33 @@ const DeviceQueue = (() => {
       return;
     }
     const marked = await update((job,p) => {
-      if (!stillMine(job) || job.approval !== approval || sentToday(p) >= p.search.dailyCap) return false;
-      touched(job,{state:'sending',note:'Sending directly to the employer. Waiting for a receipt…'});
+      if (!stillMine(job) || (sender ? !job.auto || !p.oneClick : job.approval !== approval) || sentToday(p) >= p.search.dailyCap) return false;
+      touched(job,{...(sender ? result : {}),approval,sentAt:Date.now(),state:'sending',note:'Sending directly to the employer. Waiting for a receipt…'});
     });
     if (!marked) return;
+    run.wait = 3200;
     let outcome;
     try {
       guard(run);
       const target = marked.jobs.find(j => j.id === item.id);
-      message('Application sending', 'Sending directly to the employer. Keep this tab open.');
+      // The progress bar already shows automatic sends; one notice per job is enough.
+      if (!sender) message('Application sending', 'Sending directly to the employer. Keep this tab open.');
       outcome = await ApplicationKit.sendApproved(target,body,signal);
     } catch { outcome = {state:'check',note:uncertain}; }
+    if (outcome.state === 'review' && sender && (item.tries || 0) < 2) {
+      // Turned away for traffic before the form was read, so it is safe to try later.
+      outcome = {...outcome,state:'queued',tries:(item.tries || 0) + 1,note:'The employer’s system is busy. Trying again in a minute.'};
+      run.wait = 60000;
+    }
     // A confirmed receipt is a fact even if Stop raced the response. No other
     // state than 'submitted' with a receipt can supersede Stop's 'check'.
     await Desk.change(run.id,p => {
       const current = p.jobs.find(job=>job.id === item.id);
       if (!current || current.attempt !== attempt) return false;
       if (current.state !== 'sending' && !(outcome.receipt && current.state === 'check')) return false;
-      touched(current,{...outcome,approval:null,attempt:null});
+      touched(current,{...outcome,approval:null,attempt:null,...(outcome.state === 'ready' ? {refused:true} : {})});
     });
-    if (owner === run.id) message(outcome.receipt ? 'Application received' : 'Check application',outcome.note);
+    if (owner === run.id) message(outcome.receipt ? `Applied: ${item.title}` : outcome.state === 'queued' ? 'Employer busy' : 'Check application',outcome.note);
   }
   function recover(person) {
     let updated = false;
@@ -251,9 +319,24 @@ const DeviceQueue = (() => {
     }
     return updated;
   }
+  /** Applications held back by the daily limit go out once there is room again. */
+  function release(person) {
+    let room = person.oneClick ? person.search.dailyCap - sentToday(person) : 0;
+    let updated = false;
+    for (const job of person.jobs) {
+      if (room <= 0) break;
+      if (!job.capped || job.state !== 'review') continue;
+      touched(job,{state:'queued',capped:false,note:''});
+      track(person,job);
+      room--;
+      updated = true;
+    }
+    return updated;
+  }
   async function processAll(run) {
     guard(run);
     let person = await Desk.get(run.id);
+    if (person && !person.stopped && person.jobs.some(j=>j.capped)) person = await Desk.change(run.id,release) || person;
     if (!person || person.stopped || !person.jobs.some(j=>work.has(j.state))) return;
     guard(run);
     if (person.jobs.some(j=>['sending','preparing'].includes(j.state))) {
@@ -289,10 +372,7 @@ const DeviceQueue = (() => {
       count++;
       guard(run);
       // Yield to Stop and navigation, and stay below public board rate limits.
-      if (next.state === 'approved') {
-        run.wait = 3200;
-        break;
-      }
+      if (run.wait) break;
       await new Promise(resolve => setTimeout(resolve,100));
     }
     if (valid(run) && count && !run.wait) {
@@ -302,6 +382,7 @@ const DeviceQueue = (() => {
     }
   }
   async function pump() {
+    if (active) active.again = true;
     if (active || cancelled || !owner || !usable() || Desk.current() !== owner) return;
     const run = active = {id:owner,controller:new AbortController()};
     try {
@@ -319,7 +400,7 @@ const DeviceQueue = (() => {
       changed();
       if (owner && !cancelled && usable()) {
         const person = await Desk.get(owner);
-        if (person && !person.stopped && person.jobs.some(job=>work.has(job.state))) wake(run.wait || 150);
+        if (person && !person.stopped && (run.again || person.jobs.some(job=>work.has(job.state)))) wake(run.wait || 150);
       }
     }
   }
@@ -329,6 +410,6 @@ const DeviceQueue = (() => {
   window.addEventListener('online',()=>wake());
   window.addEventListener('pageshow',()=>wake());
   window.addEventListener('storage',() => { if (owner !== Desk.current()) cancel(); });
-  return {work,waiting,usable,jobsFor,sentToday,attach,detach,stop,resume,sync,enqueue,add,edit,approve,
+  return {work,waiting,usable,jobsFor,sentToday,attach,detach,stop,resume,sync,enqueue,add,edit,answer,approve,
     invalidate,counts,recover,cancel,wake};
 })();

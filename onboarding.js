@@ -1,8 +1,10 @@
 
-// Applicant-specific setup. Auth credentials are never part of this form.
+// Applicant-specific setup. The AutoApply sign-in is never part of this form. The password
+// for employer accounts is optional and goes to the encrypted Vault, not the profile.
 const ApplicantSetup = (() => {
-  const included = new Set(['firstName','lastName','email','phone','location.city','location.state','location.country',
-    'currentTitle','currentCompany','yearsExperience','skills','links.linkedin','links.github','links.portfolio','availability']);
+  const included = new Set(['firstName','lastName','email','phone','location.city','location.state','location.postalCode','location.country',
+    'currentTitle','currentCompany','yearsExperience','skills','links.linkedin','links.github','links.portfolio','availability',
+    'salaryExpectation','howDidYouHear','education.school','education.degree','education.field']);
   const fields = profileKeys.filter(([name])=>included.has(name));
   const countryOptions = COUNTRY_INDEX.countries.map(([id,,label])=>[id,label]).sort((a,b)=>a[1].localeCompare(b[1],'en'));
   function savedScreening(profile) {
@@ -11,7 +13,9 @@ const ApplicantSetup = (() => {
     const countryCode = JobCountries.resolve(existing.countryCode) || '';
     return {countryCode, authorized:countryCode ? val(existing.authorized) : '',
       sponsorship:countryCode ? val(existing.sponsorship) : '', relocation:val(existing.relocation),
-      onsite:val(existing.onsite), over18:val(existing.over18)};
+      onsite:val(existing.onsite), over18:val(existing.over18),
+      consent:existing.consent === 'agree' ? 'agree' : '', eeo:existing.eeo === 'decline' ? 'decline' : '',
+      pastEmployers:typeof existing.pastEmployers === 'string' ? existing.pastEmployers.trim().slice(0,300) : ''};
   }
   function selector(key,label,current,help='') {
     return `<label class="f"><span>${esc(label)}</span><select name="${key}">
@@ -39,7 +43,7 @@ const ApplicantSetup = (() => {
     const screen = savedScreening(defaults);
     const decisionCountry = screen.countryCode || JobCountries.resolve(defaults.location?.country || '') || '';
     v.innerHTML = `<div class="page-head"><h1>Application setup</h1>${tabButton('jobs','Skip for now','ghost')}</div>
-      <p class="sub">Save details once for ${esc(fullName(person))}. Review them before applying. AutoApply keeps these details and files in this browser, separate from your sign-in password.</p>
+      <p class="sub">Answer these once for ${esc(fullName(person))}. AutoApply reuses them in every application, so most jobs need nothing else from you. Everything stays in this browser.</p>
       <form id="applicationSetup">
         <section class="card"><div class="setup-step">1 · Résumé</div><h2>Use the right résumé</h2>
           <p class="muted">Reuse a file you already saved, or add a PDF or Word résumé. The browser can suggest missing details; you decide what to keep.</p>
@@ -62,7 +66,20 @@ const ApplicantSetup = (() => {
           ${selector('relocation','Are you generally willing to relocate?',screen.relocation,'Answer location-specific questions yourself.')}
           ${selector('onsite','Can you work on-site or hybrid in your own city?',screen.onsite,'Used only for jobs in your city.')}
           ${selector('over18','Are you at least 18 years old?',screen.over18)}</div>
-          <p class="muted">You can add employer-specific reusable questions under Profile → Saved answers. Never save passwords, verification codes or identity numbers as answers.</p>
+          <label class="f past-employers"><span>Employers you have worked for</span><input name="pastEmployers" maxlength="300" placeholder="e.g. Acme, Northwind" value="${esc(screen.pastEmployers)}"><small>Answers “Have you worked for us before?”. Write “None” if this is your first job.</small></label>
+          <div class="checks">
+            <label class="check"><input type="checkbox" name="consent" ${screen.consent ? 'checked' : ''}><span>Agree to privacy notices and application terms for me<small>Only the notices an application requires. Marketing, background checks and signatures are still left to you.</small></span></label>
+            <label class="check"><input type="checkbox" name="eeo" ${screen.eeo ? 'checked' : ''}><span>Answer voluntary diversity questions with “Prefer not to say”<small>Gender, ethnicity, veteran and disability questions.</small></span></label>
+          </div>
+          <p class="muted">Any other question is asked once, the first time an employer needs it. Never save verification codes or identity numbers as answers.</p>
+        </section>
+        <section class="card"><div class="setup-step">4 · Applying</div><h2>How AutoApply applies</h2>
+          <div class="checks">${automationChecks(person,['oneClick','autoSubmit'],true)}</div>
+          <h2>New employer accounts</h2>
+          <p class="muted">Some employers need an account. The bookmark button fills their sign-up page with your application email and this password.</p>
+          <div class="form"><label class="f"><span>Password for employer accounts</span><input type="password" name="employerPassword" maxlength="72" autocomplete="new-password" placeholder="Not saved"><small id="vaultState">Leave blank to keep it unchanged.</small></label></div>
+          <p class="muted">Encrypted in this browser only and never in backups. If one employer has a data breach, change it everywhere you used it. Many employers require 8 or more characters with upper and lower case, a number and a symbol.</p>
+          <button type="button" class="btn sm ghost" id="dropVault" hidden>Remove saved password</button>
         </section>
         <div class="row save-actions"><button class="btn primary" id="saveSetup">Save application profile</button></div>
       </form>`;
@@ -73,6 +90,21 @@ const ApplicantSetup = (() => {
     let resume;
     let file;
     let reading = 0;
+    const password = form.elements.employerPassword;
+    const paintVault = async () => {
+      const saved = await Vault.has().catch(()=>false);
+      if (!v.isConnected) return;
+      password.placeholder = saved ? 'Saved' : 'Not saved';
+      $('#dropVault',v).hidden = !saved;
+    };
+    paintVault();
+    $('#dropVault',v).onclick = async () => {
+      try {
+        await Vault.clear();
+        toast('Password removed from this browser.');
+        await paintVault();
+      } catch (error) { fail(error); }
+    };
     $('#useAccountEmail',v)?.addEventListener('click',()=>{
       $('[data-key="email"]',form).value = loginEmail;
       $('[data-key="email"]',form).focus();
@@ -114,7 +146,10 @@ const ApplicantSetup = (() => {
         return;
       }
       profile.screening = savedScreening({screening:{countryCode,authorized:values.get('authorized'),
-        sponsorship:values.get('sponsorship'),relocation:values.get('relocation'),onsite:values.get('onsite'),over18:values.get('over18')}});
+        sponsorship:values.get('sponsorship'),relocation:values.get('relocation'),onsite:values.get('onsite'),over18:values.get('over18'),
+        consent:values.has('consent') ? 'agree' : '',eeo:values.has('eeo') ? 'decline' : '',pastEmployers:values.get('pastEmployers')}});
+      const oneClick = values.has('oneClick');
+      const autoSubmit = values.has('autoSubmit');
       const savedFile = file;
       const next = resume && {...resume,targetTitles:csvWords($('#setupTargets',v).value)};
       const chosenDefault = next?.id || $('#setupDefault',v)?.value;
@@ -123,14 +158,18 @@ const ApplicantSetup = (() => {
         await editSettings((current,storage)=>{
           current.profile = profile;
           current.setupDone = true;
+          current.oneClick = oneClick;
+          current.autoSubmit = autoSubmit;
+          if (!oneClick) current.autopilot = false;
           if (next && savedFile) {
             current.resumes.push(next);
             storage.put(next.id,savedFile);
           }
           if (chosenDefault) current.resumes.forEach(file=>{file.isDefault = file.id === chosenDefault;});
         },!!savedFile,revision);
+        if (password.value) await Vault.save(password.value);
         if (!v.isConnected || owner !== S.userId) return;
-        toast('Application profile saved. Nothing was sent to an employer.');
+        toast('Saved. You’re ready to apply.');
         visit('jobs');
       } catch (error) {fail(error);saveButton.disabled = false;}
     });

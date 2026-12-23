@@ -158,6 +158,9 @@ const JobSearch = (() => {
         greenhouse: () => /^(job-)?boards(\.eu)?\.greenhouse\.io$/.test(host) && /\/jobs\/\d+/.test(url.pathname),
         lever: () => /^jobs(\.eu)?\.lever\.co$/.test(host),
         ashby: () => host === 'jobs.ashbyhq.com',
+        // Recruitee employers can use their own domain. The offer path stays the same.
+        recruitee: () => /\/o\/[a-z0-9-]+\/?$/i.test(url.pathname) && !/\.(?:local|internal|localhost|test|invalid)$/i.test(host),
+        manatal: () => host === 'www.careers-page.com' && /^\/[\w-]+\/job\/[A-Z0-9]+\/?$/.test(url.pathname),
         phenom: () => /^(careers?|jobs?|recruiting|emploi|talent)\./.test(host) && /\/job\//.test(url.pathname) && !/\.(?:local|internal|localhost|test|invalid)$/i.test(host)
       };
       if (!Object.hasOwn(approved,source) || !approved[source]() || !/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(host)) return '';

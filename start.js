@@ -80,6 +80,7 @@ async function openDashboard(account, active) {
   if (navigator.locks?.request) await navigator.locks.request(`autoapply:restore:${account.id}`,restore);
   else await restore();
   if (!allowed()) return;
+  if (!account.offline) await Vault.settle(account.email).catch(()=>{});
   const person = await Desk.first(account.email);
   if (!allowed()) return;
   S.account = account;

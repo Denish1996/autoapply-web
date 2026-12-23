@@ -47,10 +47,10 @@ const Account = (() => {
   };
   function landing(card) {
     return `<div class="landing"><section class="intro"><div class="auth-brand">${ICON.applications} AutoApply</div>
-      <h2>Find the job.<br>Fill the form once.</h2>
+      <h2>Set it up once.<br>Apply in one click.</h2>
       <ul><li>${ICON.search}<span><b>Recent postings</b> from employers’ own career sites, by country and keyword.</span></li>
-        <li>${ICON.queue}<span><b>Every application prepared</b> with the right résumé, your answers and a letter for that job.</span></li>
-        <li>${ICON.check}<span><b>One press fills the employer’s form.</b> You review it and submit.</span></li></ul>
+        <li>${ICON.queue}<span><b>1-click jobs are sent for you</b> with the right résumé, your answers and a letter for that job.</span></li>
+        <li>${ICON.check}<span><b>Other employers’ forms</b> are filled by one button in your bookmarks.</span></li></ul>
       <p>${ICON.lock} Your résumé and answers stay in your browser.</p></section>${card}</div>`;
   }
   function show(mode = 'login', email = '', notice = '') {
@@ -69,7 +69,8 @@ const Account = (() => {
       <form id="authForm">
         ${mode === 'recover' ? '' : `<label class="f"><span>Email</span><input type="email" id="authEmail" autocomplete="username" value="${esc(email)}" required maxlength="254" ${mode === 'confirm' ? 'readonly' : ''}></label>`}
         ${asksPassword ? `<label class="f"><span>${mode === 'recover' ? 'New password' : 'Password'}</span><span class="pw"><input type="password" id="authPassword" autocomplete="${typed ? 'new-password' : 'current-password'}" ${typed ? 'minlength="8" maxlength="72"' : ''} required><button type="button" class="eye" id="authShow" aria-label="Show password" aria-pressed="false">${ICON.eye}</button></span>
-          ${typed ? '<small>At least 8 characters</small>' : ''}</label>` : ''}
+          ${typed ? '<small>At least 8 characters</small>' : ''}</label>
+        ${mode === 'recover' ? '' : `<label class="check"><input type="checkbox" id="authReuse" ${Vault.wanted() ? 'checked' : ''}><span>Use this password for new employer accounts too<small>Kept encrypted in this browser, so AutoApply can fill employer sign-up pages. Change it any time in setup.</small></span></label>`}` : ''}
         <button class="btn ${mode === 'confirm' ? '' : 'primary'}" id="authSubmit">${page.action}</button>
         <p id="authStatus" role="status" aria-live="polite"></p></form>
       <div class="auth-links">${links.map(([to,label])=>`<button type="button" class="auth-link" data-auth="${to}">${label}</button>`).join('')}</div></section>`);
@@ -91,8 +92,14 @@ const Account = (() => {
       if (!navigator.onLine) return message('Reconnect and try again.',true);
       btn.disabled = true;
       message('One moment…');
-      try { await run[mode](address,password); }
-      catch (error) { message(error.message,true); }
+      try {
+        if (['login','join'].includes(mode)) Vault.hold(address,password,!!$('#authReuse')?.checked);
+        await run[mode](address,password);
+      }
+      catch (error) {
+        Vault.drop();
+        message(error.message,true);
+      }
       finally {
         if (field) field.value = '';
         btn.disabled = false;

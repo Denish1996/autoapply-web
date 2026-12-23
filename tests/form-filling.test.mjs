@@ -7,7 +7,7 @@ import { runInNewContext } from 'node:vm';
 const load = name => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
 const { FormAnswers, Bridge, LetterFile, ApplicationKit, ApplicationMaterials } = runInNewContext([
   'country-index-v1.js', 'job-countries-v1.js', 'job-search-v1.js', 'application-materials.js',
-  'application-kit.js', 'form-answers.js', 'letter-file.js', 'bridge.js'
+  'application-kit.js', 'form-answers.js', 'direct-apply.js', 'letter-file.js', 'bridge.js'
 ].map(load).join('\n') + '\n({FormAnswers,Bridge,LetterFile,ApplicationKit,ApplicationMaterials})', {
   URL, AbortSignal, Date, Desk: { key: () => 'mock-key' }
 });
@@ -38,7 +38,7 @@ test('contact and profile questions are recognized in the ways employers phrase 
     ['Please select your current province of residence. Select “Not in Canada” if you live abroad.', 'ON']
   ]) assert.equal(ask(label).value, expected, label);
   assert(ask('Province', { kind: 'select', options: ['Ontario', 'Quebec'] }).wants.includes('Ontario'));
-  assert.equal(ask('Expected salary', { type: 'number' }).value, undefined);
+  assert.equal(ask('Expected salary', { type: 'number' }).value, '90000');
 });
 
 test('work authorization is answered only for the saved country and a clear question', () => {

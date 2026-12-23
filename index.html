@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AutoApply</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20viewBox%3D%220%200%2032%2032%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%228%22%20fill%3D%22%2324459c%22%2F%3E%3Cpath%20d%3D%22M9.5%206.5h9.25L23.5%2011.25V25.5h-14z%22%20fill%3D%22%23fff%22%2F%3E%3Cpath%20d%3D%22M18.75%206.5v4.75h4.75z%22%20fill%3D%22%23b9c6ea%22%2F%3E%3Cpath%20d%3D%22m12.6%2018.2%202.7%202.7%205.2-5.4%22%20fill%3D%22none%22%20stroke%3D%22%2324459c%22%20stroke-width%3D%222.4%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E">
-<meta name="description" content="Find recent jobs, prepare every application and fill employer forms in one press. Runs in your browser.">
+<meta name="description" content="Find recent jobs and apply in one click. AutoApply fills in and sends the application from your own browser.">
 <meta name="theme-color" content="#24459c">
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="apple-touch-icon" href="./icons/icon-180.png">
 <meta name="apple-mobile-web-app-title" content="AutoApply">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; frame-src 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob:; connect-src 'self' https://storage.stapply.ai https://boards-api.greenhouse.io https://api.ashbyhq.com https://api.lever.co https://api.eu.lever.co https://api.smartrecruiters.com https://apply.workable.com https://*.myworkdayjobs.com https://api.worklittle.com https://jdutqshpzradjktoiwfh.supabase.co">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'none'; object-src 'none'; frame-src 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; worker-src 'self' blob:; img-src 'self' data: blob:; connect-src 'self' https://storage.stapply.ai https://boards-api.greenhouse.io https://api.ashbyhq.com https://api.lever.co https://api.eu.lever.co https://api.smartrecruiters.com https://apply.workable.com https://*.myworkdayjobs.com https://api.worklittle.com https://*.recruitee.com https://api.manatal.com https://jdutqshpzradjktoiwfh.supabase.co">
 <style>
 :root {
   --bg: #f7f6f3; --panel: #ffffff; --ink: #1c1b19; --ink2: #4f4b45; --muted: #6f6a62; --line: #e6e3dd; --accent: #24459c; --accent-soft: #eaeef8; --accent-ink: #fff;
@@ -676,7 +676,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid color-mix(in srgb
 .feedmain #linkrow .total-jobs { white-space:nowrap; }
 #saveKeyword:not([hidden]) { color:var(--accent); }
 </style>
-<link rel="stylesheet" href="./device.css?v=5">
+<link rel="stylesheet" href="./device.css?v=6">
 </head>
 <body>
 <main id="signin" class="auth-shell"><p role="status">Loading AutoApply…</p></main>
@@ -707,27 +707,29 @@ input:focus, select:focus, textarea:focus { outline: 2px solid color-mix(in srgb
 <div id="toasts" class="toasts" role="status" aria-live="polite" aria-atomic="true"></div>
 <script src="./country-index-v1.js"></script>
 <script src="./job-countries-v1.js"></script>
-<script src="./job-search-v1.js?device=2"></script>
-<script src="./search-catalog-v1.js?v=5"></script>
-<script src="./fresh-jobs-v1.js?device=2"></script>
-<script src="./local-store.js?v=5"></script>
-<script src="./application-materials.js?v=5"></script>
-<script src="./application-kit.js?v=5"></script>
-<script src="./form-answers.js?v=5"></script>
-<script src="./device-queue.js?kit=1"></script>
-<script src="./dashboard.js?v=5"></script>
-<script src="./jobs.js?v=5"></script>
-<script src="./tracker.js?v=5"></script>
+<script src="./job-search-v1.js?device=3"></script>
+<script src="./search-catalog-v1.js?v=6"></script>
+<script src="./fresh-jobs-v1.js?device=3"></script>
+<script src="./local-store.js?v=6"></script>
+<script src="./vault.js?v=6"></script>
+<script src="./application-materials.js?v=6"></script>
+<script src="./application-kit.js?v=6"></script>
+<script src="./form-answers.js?v=6"></script>
+<script src="./direct-apply.js?v=6"></script>
+<script src="./device-queue.js?kit=2"></script>
+<script src="./dashboard.js?v=6"></script>
+<script src="./jobs.js?v=6"></script>
+<script src="./tracker.js?v=6"></script>
 <script src="./vendor/jszip.min.js"></script>
-<script src="./letter-file.js?v=5"></script>
+<script src="./letter-file.js?v=6"></script>
 <script src="./profile-reader.js"></script>
-<script src="./profiles.js?kit=1"></script>
-<script src="./autofill-engine.js?v=5"></script>
-<script src="./autofill.js?v=5"></script>
-<script src="./onboarding.js?v=5"></script>
-<script src="./device-data.js?v=5"></script>
+<script src="./profiles.js?kit=2"></script>
+<script src="./autofill-engine.js?v=6"></script>
+<script src="./autofill.js?v=6"></script>
+<script src="./onboarding.js?v=6"></script>
+<script src="./device-data.js?v=6"></script>
 <script src="./vendor/supabase.min.js"></script>
-<script src="./accounts.js?v=5"></script>
-<script src="./start.js?v=5"></script>
+<script src="./accounts.js?v=6"></script>
+<script src="./start.js?v=6"></script>
 </body>
 </html>

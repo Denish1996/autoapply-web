@@ -1,6 +1,6 @@
 // The only external requests here are anonymous HEAD and byte ranges of fixed
 // public, daily CC0 datasets (https://data.stapply.ai). The search stays local.
-importScripts('./vendor/column-reader-v1.js', './country-index-v1.js', './job-countries-v1.js', './job-search-v1.js?device=2');
+importScripts('./vendor/column-reader-v1.js', './country-index-v1.js', './job-countries-v1.js', './job-search-v1.js?device=3');
 const day = 86400000;
 const files = new Map();
 const blocks = new Map();
@@ -76,6 +76,8 @@ async function readGroup(index, group, signal) {
   for (const key of ['employment_type','is_remote','application_deadline','workplace_type']) {
     if (cols[key] && Number(cols[key].statistics?.null_count) !== end-start) fields.push(key);
   }
+  // Recruitee names the board behind an employer's own domain only in this small column.
+  if (index.source === 'recruitee' && cols.raw) fields.push('raw');
   if (cols.is_stale?.statistics?.max_value !== false || Number(cols.is_stale?.statistics?.null_count) !== 0) fields.push('is_stale');
   const segments = fields.map(name => {
     const col = cols[name];
@@ -88,7 +90,7 @@ async function readGroup(index, group, signal) {
   for (const segment of segments) {
     const last = runs.at(-1);
     if (last && segment.left-last.right < 400_000 && segment.right-last.left < 2_000_000 &&
-        !['description','raw'].some(name => {
+        !['description','raw'].filter(name => !fields.includes(name)).some(name => {
           const col = cols[name];
           const at = Number(col?.dictionary_page_offset ?? col?.data_page_offset);
           return at >= last.right && at < segment.left;
@@ -113,17 +115,29 @@ const heading = value => {
   return /\p{Lu}/u.test(text.replace(/\([^)]*\)/g,'')) ? text : text.replace(/\p{Ll}/u,letter=>letter.toUpperCase());
 };
 const prospect = /\b(talent (?:community|pool|network)|future (?:opportunities|openings)|general application|expression of interest|join our network|nonpublic postings|internal (?:applicants|candidates) only)\b/i;
+/** Recruitee's stable offer number and board, used to read and send its public form. */
+function recruiteeOffer(raw) {
+  try {
+    const hit = /^https:\/\/([a-z0-9][a-z0-9-]{0,62})\.recruitee\.com\/api\/offers\/(\d{1,12})$/.exec(JSON.parse(raw.raw).recruitee_offer_url);
+    return hit && {ats:'recruitee',board:hit[1],externalId:hit[2]};
+  } catch { return null; }
+}
+// Sources whose public boards a browser can check while searching.
+const checked = new Set(['greenhouse','ashby','recruitee','manatal']);
 function select(raw, index, filter, plan, now) {
   if (raw.is_stale || !raw.title || !raw.company || !raw.location || !raw.url) return;
-  if (filter.verified && !['greenhouse','ashby'].includes(index.source)) return;
+  if (filter.verified && !checked.has(index.source)) return;
   const country = String(raw.country_iso || '').toUpperCase();
   const multi = /[;|·/]/.test(raw.location);
   if (filter.country && country && country !== filter.country && !multi) return;
-  const posted = Date.parse(raw.posted_at);
+  // Manatal lists no dates. Those jobs stay hidden until the employer's board confirms
+  // that they were added inside the chosen period.
+  const undated = index.source === 'manatal';
+  const posted = undated ? now : Date.parse(raw.posted_at);
   if (!posted || posted > now + 300000 || now-posted > (filter.days || 30)*day) return;
   const deadline = raw.application_deadline;
   if (deadline && (!Date.parse(deadline) || Date.parse(deadline) < now)) return;
-  if (!plan.clauses.length && !filter.country && now-posted > 7*day) return;
+  if (!plan.clauses.length && !filter.country && !undated && now-posted > 7*day) return;
   const evidence = plan.clauses.length ? JobSearch.evidence(raw,plan,filter) : {rank:0,reason:'Recent posting',term:''};
   if (!evidence || prospect.test(raw.title) || prospect.test(raw.company)) return;
   const url = JobSearch.safeListing(index.source,raw.url);
@@ -133,8 +147,9 @@ function select(raw, index, filter, plan, now) {
     location:raw.location.trim().slice(0,480), countryCode:country, url, evidence,
     employment:employmentTypes[JobSearch.clean(raw.employment_type).replaceAll(' ','')],
     postedAt:raw.posted_at, application_deadline:deadline, indexedAt:index.updated,
-    freshness:{time:posted,label:'Posted',live:false,changed:false}, autoApply:false
+    freshness:{time:undated ? 0 : posted,label:'Posted',live:false,changed:false}, autoApply:false
   };
+  if (undated) Object.assign(job,{needsCheck:true,checkDays:filter.days || 30});
   // Only use matching, public board URLs for optional live confirmation.
   const endpoint = new URL(url);
   const [,board,second,third] = endpoint.pathname.split('/');
@@ -144,6 +159,11 @@ function select(raw, index, filter, plan, now) {
     Object.assign(job,{ats:'lever',board,externalId:second});
   } else if (index.source === 'ashby' && second) {
     Object.assign(job,{ats:'ashby',board,externalId:second});
+  } else if (index.source === 'manatal' && second === 'job' && third) {
+    Object.assign(job,{ats:'manatal',board,externalId:third});
+  } else if (index.source === 'recruitee') {
+    Object.assign(job,recruiteeOffer(raw));
+    job.employment ||= /"employment_type_code": ?"(fulltime|parttime|internship|contract)/.exec(raw.raw || '')?.[1];
   }
   const style = `${raw.workplace_type || ''} ${job.location} ${job.title}`;
   job.workplace = /\bhybrid\b/i.test(style) ? 'hybrid' : raw.is_remote || /\bremote\b/i.test(style) ? 'remote' :
@@ -172,9 +192,10 @@ function schedule(indexes, config) {
 async function search(message, signal) {
   const {seq, filter, page} = message;
   const plan = JobSearch.compile(filter.query);
-  const sources = filter.verified ? ['greenhouse','ashby'] : ['workday','greenhouse','phenom'];
-  if (!filter.verified && (!filter.country || filter.country === 'CA')) sources.unshift('jobbankca');
-  if (page > 0 && !filter.verified) sources.push('ashby','lever');
+  const sources = filter.direct ? ['recruitee','manatal'] : filter.verified ? ['greenhouse','ashby','recruitee','manatal'] :
+    ['workday','greenhouse','phenom','recruitee'];
+  if (!filter.direct && !filter.verified && (!filter.country || filter.country === 'CA')) sources.unshift('jobbankca');
+  if (page > 0 && !filter.verified && !filter.direct) sources.push('manatal','ashby','lever');
   let failed = 0;
   const available = await Promise.all(sources.map(async source => {
     try { return await open(source,signal); }
@@ -217,7 +238,7 @@ async function search(message, signal) {
   const unique = JobSearch.combine([],rows,filter.sort);
   postMessage({seq,rows:unique.slice(0,650),more:more || !!tasks.length,failed,completed,visited:[...visited],limited:unique.length>650});
 }
-const detailSources = new Set(['jobbankca','workday','greenhouse','phenom','lever','ashby']);
+const detailSources = new Set(['jobbankca','workday','greenhouse','phenom','lever','ashby','recruitee','manatal']);
 // Read a description only when its posting is prepared, never in the search results.
 // The ETag and exact public posting link prevent mixing up different jobs.
 async function readDescription({source,url,detailRef}, signal) {

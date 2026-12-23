@@ -153,6 +153,7 @@ function showPerson(person) {
   S.user = person;
   S.drawer = S.feed = S.feedData = S.filter = S.stage = null;
   S.appQuery = '';
+  S.awaiting = null;
   S.dismissed = false;
   const prior = store.get(Desk.pref(`tab.${person.id}`));
   const newApplicant = !person.setupDone && !person.profile.firstName && !person.jobs.length && !person.resumes.length;
@@ -160,6 +161,13 @@ function showPerson(person) {
   DeviceQueue.attach(person.id);
   listPeople().catch(fail);
   render();
+}
+/** A job just applied to from the list may need one answer. Ask while the applicant is still there. */
+function offerQuestions(person) {
+  const item = S.awaiting && person.jobs.find(job => job.id === S.awaiting);
+  if (!item || DeviceQueue.work.has(item.state)) return;
+  S.awaiting = null;
+  if (item.state === 'details' && !S.drawer && !$('#modal').childElementCount) openJob(item.id);
 }
 function updateState(person) {
   if (!S.user || !Desk.permitted() || person.id !== S.userId || person.erased || person.revision <= S.user.revision) return;
@@ -171,12 +179,13 @@ function updateState(person) {
   paintProgress();
   if (['queue','applications','questions','mail'].includes(S.tab)) updateTracker();
   if (S.tab === 'jobs') redrawLocation?.();
+  offerQuestions(person);
   if (S.drawer) {
     const last = previous.jobs.find(job => job.id === S.drawer);
     const now = byId(S.drawer);
     if (!now) closeDrawer();
     else if (now.state !== last?.state || now.resumeId !== last?.resumeId || now.note !== last?.note ||
-        now.letterOverride !== last?.letterOverride || now.descriptionOverride !== last?.descriptionOverride ||
+        now.needs?.length !== last?.needs?.length || now.letterOverride !== last?.letterOverride || now.descriptionOverride !== last?.descriptionOverride ||
         previous.stopped !== person.stopped || previous.settingsRevision !== person.settingsRevision) openJob(now.id,false);
   }
 }

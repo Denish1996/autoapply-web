@@ -18,10 +18,12 @@ const CareerIndex = (() => {
     // Public board catalogs can be large. Share FreshJobs' cache/backoff and
     // bound the number of employer requests, especially for broad searches.
     const refs = new Map();
+    const limits = strict ? {greenhouse:10,ashby:10,recruitee:10,manatal:12} : {greenhouse:5,recruitee:4,manatal:12};
     for (const job of rows) {
-      if (!job.board || !(job.ats === 'greenhouse' || (strict && job.ats === 'ashby'))) continue;
-      refs.set(`${job.ats}:${job.board}`,job);
-      if (refs.size >= (strict ? 10 : 5)) break;
+      const ref = `${job.ats}:${job.board}`;
+      if (!job.board || !limits[job.ats] || refs.has(ref)) continue;
+      refs.set(ref,job);
+      limits[job.ats]--;
     }
     return refs.size ? FreshJobs.batch([...refs.values()]) : null;
   }
@@ -30,7 +32,7 @@ const CareerIndex = (() => {
     const current = [];
     for (const indexed of session.rows) {
       const row = indexed.ats ? FreshJobs.inspect(indexed) : indexed;
-      if (row.freshness.closed || (filters.verified && !row.freshness.live)) continue;
+      if (row.freshness.closed || ((filters.verified || indexed.needsCheck) && !row.freshness.live)) continue;
       if (row.freshness.live) {
         const hit = plan.clauses.length ? JobSearch.evidence(row,plan,filters) : indexed.evidence;
         if (!hit || !JobCountries.matches(row,filters.country)) continue;
@@ -44,7 +46,7 @@ const CareerIndex = (() => {
       }
       const date = row.freshness.time || indexed.freshness.time;
       if (!date || Date.now()-date > (filters.days || 30)*86400000) continue;
-      current.push({...row,postedAt:date, freshness:{...row.freshness,time:date}});
+      current.push({...row,postedAt:row.freshness.estimated ? '' : date, freshness:{...row.freshness,time:date}});
     }
     return current;
   }
@@ -77,7 +79,7 @@ const CareerIndex = (() => {
       session.notify();
     };
     try {
-      worker ||= new Worker('./career-index-v1.js?v=5');
+      worker ||= new Worker('./career-index-v1.js?v=6');
       timer = setTimeout(fail,30000);
       worker.onerror = fail;
       worker.onmessage = async event => {
@@ -91,7 +93,7 @@ const CareerIndex = (() => {
         session.failed = !!result.failed;
         session.more = !!result.more;
         session.limited ||= !!result.limited;
-        const verify = publicChecks(result.rows,session.filter.verified);
+        const verify = publicChecks(result.rows,session.filter.verified || session.filter.direct);
         session.checking = !!verify;
         session.notify();
         if (verify) {
@@ -119,7 +121,7 @@ const CareerIndex = (() => {
     }
     const filter = {
       query:feed.query,country:feed.country,where:feed.where,days:feed.days,
-      titleOnly:feed.titleOnly,verified:feed.verified,workplace:feed.workplace,emp:feed.emp,
+      titleOnly:feed.titleOnly,verified:feed.verified,direct:!!feed.direct,workplace:feed.workplace,emp:feed.emp,
       companies:feed.companies,skip:search.skipCompanies,exclude:feed.exclude,noclear:feed.noclear,
       sort:feed.searchSort ?? 'relevance'
     };

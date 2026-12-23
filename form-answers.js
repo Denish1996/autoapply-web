@@ -1,6 +1,7 @@
 // Decides which saved detail answers a field on an employer's form. It runs in this
-// browser, returns nothing when unsure, and never answers identity, consent or
-// security questions. Labels come from employer pages and are untrusted text.
+// browser and returns nothing when unsure. Identity and consent questions are left to
+// the applicant unless they saved a standing answer for exactly that kind of question;
+// security questions are never answered. Labels are untrusted text from employers.
 const FormAnswers = (() => {
   const tidy = value => String(value ?? '').replace(/[\u200b\u00a0]/g,' ').replace(/[✱*]+/g,' ').replace(/\s+/g,' ').trim();
   const key = value => ApplicationMaterials.key(tidy(value).replace(/\((?:required|optional)\)/gi,' ')).replace(/\s+/g,' ').trim();
@@ -24,7 +25,9 @@ const FormAnswers = (() => {
   function eligibility(person, label, item) {
     const text = tidy(label);
     const screen = person.profile.screening || {};
-    const question = /\b(?:are|do|will|would|can|have|is) (?:you|your|this)\b|\brequire (?:visa |work |employment |immigration )*sponsorship\b/i;
+    const question = /\b(?:are|do|will|would|can|have|is) (?:you|your|this)\b|\brequire (?:visa |work |employment |immigration )*sponsorship\b|\b(?:applicants?|candidates?|you) must be (?:currently |legally )*(?:entitled|eligible|authori[sz]ed|able) to (?:legally )?work\b/i;
+    // One answer must not stand for two facts ("18 or over and allowed to work").
+    if (/\b(?:18|eighteen|years of age|age of)\b/i.test(text)) return '';
     if (text.length > 420 || followUp.test(text) || !question.test(text) || !screen.countryCode) return '';
     const named = countriesIn(text);
     if (named.length > 1) return '';
@@ -153,13 +156,114 @@ const FormAnswers = (() => {
     const screen = person.profile.screening || {};
     if (followUp.test(text) || negative(text)) return '';
     const ages = text.match(/\d+/g) || [];
-    if (/\b(?:at least|over|above|older than)\b.*\b(?:18|eighteen)\b|\b(?:18|eighteen)(?: years)?(?: of age)?(?: old)? or (?:older|over|above)\b/.test(text) && ages.every(n=>n === '18')) return yes(screen.over18);
+    if (!/\b(?:work|authori[sz]\w*|eligible|entitled|licen[cs]e)\b/.test(text) && /\b(?:at least|over|above|older than)\b.*\b(?:18|eighteen)\b|\b(?:18|eighteen)(?: years)?(?: of age)?(?: old)? or (?:older|over|above)\b/.test(text) && ages.every(n=>n === '18')) return yes(screen.over18);
     if (/\brelocat/.test(text) && !/\brelocat\w* (?:to|from|within)\b/.test(text) && /\b(?:willing|open|able|willingness|consider)\b/.test(text)) return yes(screen.relocation);
     if (/\b(?:on-?site|in[- ]office|in[- ]person|hybrid|commut\w*)\b/.test(text) && !/\brelocat/.test(text) && /\b(?:are|can|would|will) you\b/.test(text) && /\b(?:able|willing|comfortable|open|available|commit|work|commute)\b/.test(text)) {
       const city = tidy(person.profile.location?.city).toLowerCase();
       return city && tidy(item?.location).toLowerCase().includes(city) ? yes(screen.onsite) : '';
     }
     return '';
+  }
+  // ---- choosing from a list, dates and numbers ----
+  const plain = value => tidy(value).toLowerCase().replace(/[’‘]/g,"'").replace(/[^\p{L}\p{N}+' ]+/gu,' ').replace(/\s+/g,' ').trim();
+  /** Index of the one option that says the same thing, or -1. Mirrors the bookmark's own matching. */
+  function pick(options, wants) {
+    const list = options.map(plain);
+    const only = test => {
+      const hits = list.flatMap((text,i)=>text && test(text) ? [i] : []);
+      return hits.length === 1 && !/\b(?:not|other than|except|excluding|without)\b/.test(list[hits[0]]) ? hits[0] : -1;
+    };
+    for (const wanted of wants.map(plain).filter(Boolean)) {
+      const exact = list.indexOf(wanted);
+      if (exact >= 0) return exact;
+      if (/^(?:yes|no)$/.test(wanted)) {
+        const hits = list.flatMap((text,i)=>text.split(' ')[0] === wanted ? [i] : []);
+        if (hits.length === 1) return hits[0];
+        continue;
+      }
+      const start = only(text=>text.startsWith(`${wanted} `));
+      if (start >= 0) return start;
+      const inside = wanted.length > 3 ? only(text=>` ${text} `.includes(` ${wanted} `)) : -1;
+      if (inside >= 0) return inside;
+    }
+    return -1;
+  }
+  const counted = {one:1,two:2,three:3,four:4,five:5,six:6,eight:8,ten:10,twelve:12,a:1};
+  const isoDay = date => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
+  /** "2 weeks notice" or "Immediately" as a calendar date. Empty when it is not one. */
+  function dateFrom(text) {
+    const value = tidy(text).toLowerCase().replace(/[.,]+$/,'');
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return Number.isNaN(Date.parse(value)) ? '' : value;
+    const day = new Date();
+    if (/^(?:available )?(?:immediate(?:ly)?|now|today|asap|as soon as possible|right away|available now)(?: available)?$/.test(value)) return isoDay(day);
+    const span = /^(?:in |within |after )?(\d{1,2}|one|two|three|four|five|six|eight|ten|twelve|a)[ -]?(day|week|month)s?'?(?: (?:of )?notice(?: period)?| from (?:now|offer)| after (?:an )?offer)?$/.exec(value);
+    if (!span) return '';
+    const count = Number(span[1]) || counted[span[1]];
+    if (span[2] === 'month') day.setMonth(day.getMonth() + count);
+    else day.setDate(day.getDate() + count * (span[2] === 'week' ? 7 : 1));
+    return isoDay(day);
+  }
+  /** The single number in a saved answer ("$90k" → 90000), or null. */
+  function numberFrom(text) {
+    const found = [...tidy(text).replace(/(\d),(?=\d{3}(?:\D|$))/g,'$1').matchAll(/(\d+(?:\.\d+)?)\s?(k\b)?/gi)];
+    if (found.length !== 1) return null;
+    return Number(found[0][1]) * (found[0][2] ? 1000 : 1);
+  }
+
+  // ---- standing answers the applicant chose in Profile & setup ----
+  const consentVerb = /\b(?:agree|accept|consent|acknowledge|confirm|read|understand|einverstanden|akkoord|accepte)\b/i;
+  const consentTopic = /\b(?:privacy|gdpr|avg|datenschutz\w*|confidentialité|privacyverklaring|personal (?:data|information)|data (?:protection|processing)|terms (?:of (?:use|service)|and conditions|& conditions)|(?:information|application|answers)[^.]{0,60}(?:true|accurate|correct|complete))\b/i;
+  const consentOther = /\b(?:marketing|newsletter|promotion\w*|talent (?:pool|community|network|bank)|future (?:jobs?|roles?|opportunit\w*|positions?|vacanc\w*)|keep\w*[^.]{0,30}on file|retain\w*|background|credit|arbitrat\w*|drug|medical|criminal|sms|text messages?|third[- ]part\w*|waiv\w*|signature|sign\b|record(?:ed|ing)|interview|salary|relocat\w*|non-?compete|artificial intelligence|\bai\b)/i;
+  const eeoTopic = /\b(?:gender|sex|transgender|sexual orientation|lgbt\w*|race|racial|ethnic\w*|hispanic|latin[oax]|veteran|disabilit\w*|disabled|visible minority|indigenous|aboriginal|pronouns|marital status|religion|age range|equity[- ]deserving)\b/i;
+  const declines = /\b(?:prefer not|rather not|decline|(?:do not|don't) (?:wish|want)|not (?:to )?disclose|not to (?:say|answer|self)|choose not|not specified)\b/i;
+  const listKinds = ['select','combo','radio','buttons','list','agree'];
+  const employerName = value => plain(value).replace(/ (?:before|previously|in the past)$/,'').replace(/^the /,'')
+    .replace(/(?: (?:inc|incorporated|ltd|llc|corp|corporation|limited|company|co|gmbh|bv|b v|group))+$/,'');
+  function pastEmployer(person, label, item) {
+    const screen = person.profile.screening || {};
+    if (typeof screen.pastEmployers !== 'string' || !screen.pastEmployers.trim() || !item?.company) return null;
+    const text = key(label).replace(/\?.*$/,'');
+    const ask = /^(?:have you|were you|are you) (?:(?:ever|previously|been|currently|formerly|a|an) )*(?:worked|employed|employee|work)(?: (?:for|at|by|with|of|here))? ?(.*)$/.exec(text);
+    if (!ask) return null;
+    const company = employerName(item.company);
+    const target = employerName(ask[1]);
+    const here = /^(?:us|here|(?:this|our|the) (?:company|organi[sz]ation|group))(?: before| previously| in the past)?$/.test(plain(ask[1]));
+    if (target && !here && target !== company) return null;
+    const listed = screen.pastEmployers.split(/[,;\n]+/).map(employerName).filter(Boolean);
+    if (/^(?:none|no|n a|never)$/.test(listed.join(' '))) return 'No';
+    return listed.some(name=>name.length > 1 && (` ${name} `.includes(` ${company} `) || ` ${company} `.includes(` ${name} `))) ? 'Yes' : 'No';
+  }
+  function standing(person, field, label, item) {
+    const screen = person.profile.screening || {};
+    const options = field.options || [];
+    const choice = listKinds.includes(field.kind);
+    if (choice && screen.consent === 'agree' && consentTopic.test(label) && !consentOther.test(label) &&
+        (consentVerb.test(label) || options.length === 1 && consentVerb.test(options[0]))) {
+      return {value:'Yes',wants:['I agree','Agree','I accept','Accept','I consent','I confirm','I acknowledge','I have read and agree','Yes'],type:'consent'};
+    }
+    if (choice && screen.eeo === 'decline' && eeoTopic.test(label) && !/\baccommodat\w*/i.test(label)) {
+      const hits = options.filter(option=>declines.test(option));
+      if (hits.length === 1) return {value:hits[0],wants:[hits[0]],type:'eeo'};
+      if (!options.length && field.kind === 'combo') return {value:'Prefer not to say',type:'eeo',wants:['I don\'t wish to answer','I do not want to answer','Decline to self-identify','Decline To Self Identify','Prefer not to say','I prefer not to say','I prefer not to answer']};
+    }
+    const past = pastEmployer(person,label,item);
+    return past ? {value:past,wants:[past],type:'past'} : null;
+  }
+  const periods = [[/\b(?:hour(?:ly)?|per hour|\/ ?h(?:r|our)?)\b|\/ ?h(?:r|our)\b/i,'hour'],[/\b(?:month(?:ly)?)\b|\/ ?mo(?:nth)?\b/i,'month'],[/\b(?:annual(?:ly)?|year(?:ly)?|per annum)\b|\/ ?y(?:r|ear)\b/i,'year']];
+  const currencies = [[/\bCAD\b|C\$/i,'CAD'],[/\bUSD\b|US\$/i,'USD'],[/€|\bEUR\b/i,'EUR'],[/£|\bGBP\b/i,'GBP']];
+  /** A saved salary is reused only where it means the same money. */
+  function salaryFits(person, label, value, item) {
+    const posting = ApplicationMaterials.countryFor(item);
+    const home = JobCountries.resolve(person.profile.location?.country || '') || person.profile.screening?.countryCode;
+    if (posting && home && posting !== home) return false;
+    const tell = (list,text) => list.find(([test])=>test.test(text))?.[1];
+    for (const list of [periods,currencies]) {
+      const asked = tell(list,label), have = tell(list,value);
+      if (asked && have && asked !== have) return false;
+    }
+    const amount = numberFrom(value);
+    const asked = tell(periods,label);
+    return !(amount != null && !tell(periods,value) && (asked === 'hour' && amount > 400 || asked === 'month' && amount > 25000 || asked === 'year' && amount < 1000));
   }
   /** One field → {value, wants, type}, or {skip:'yours'|'unknown'}. */
   function answer(person, field, item = {}) {
@@ -171,8 +275,10 @@ const FormAnswers = (() => {
       return {skip:'unknown'};
     }
     if (!label) return {skip:'unknown'};
+    const settled = standing(person,field,label,item);
+    if (settled) return settled;
     if (sensitive.test(label) || personal.test(label)) return {skip:'yours'};
-    if (scoped.test(label) || /\b(?:authori[sz]ed|entitled|right) to work|\bwork (?:authori[sz]ation|permit)/i.test(label)) {
+    if (scoped.test(label) || /\b(?:authori[sz]ed|entitled|right) to work|\bwork (?:authori[sz]ation|permit)|\b(?:entitled|eligible|able|authori[sz]ed) to (?:legally )?work\b/i.test(label)) {
       const value = eligibility(person,label,item);
       return value ? {value,wants:[value],type:'eligibility'} : {skip:'unknown'};
     }
@@ -192,14 +298,18 @@ const FormAnswers = (() => {
     if (!type) return {skip:'unknown'};
     let value = values(person)[type];
     if (!value) return {skip:'unknown',type};
+    if (type === 'salary' && !salaryFits(person,label,value,item)) return {skip:'unknown',type};
     if (['linkedin','github','site'].includes(type)) value = link(value);
     const choice = ['select','combo','radio','buttons','list'].includes(field.kind);
     if (field.type === 'number') {
-      const numbers = value.replace(/,/g,'').match(/\d+(?:\.\d+)?/g) || [];
-      if (numbers.length !== 1 || /\dk\b/i.test(value)) return {skip:'unknown',type};
-      value = numbers[0];
+      const number = numberFrom(value);
+      if (number == null) return {skip:'unknown',type};
+      value = String(number);
     }
-    if (field.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(value)) return {skip:'unknown',type};
+    if (field.type === 'date') {
+      value = dateFrom(value);
+      if (!value) return {skip:'unknown',type};
+    }
     if (field.max && value.length > field.max) return {skip:'unknown',type};
     const wants = choice || type === 'place' ? wording(type,value,person) : [value];
     // "Where are you located?" sometimes lists only countries.
@@ -214,5 +324,5 @@ const FormAnswers = (() => {
     if (/\b(?:why|tell us|cover letter|motivat\w*|interests? you|excite\w*|this (?:role|position|job|company|team))\b/i.test(label)) return false;
     return label.includes('?') || label.split(' ').length >= 3;
   }
-  return {answer,reusable,tidy,key,eligibility,saved};
+  return {answer,reusable,tidy,key,eligibility,saved,pick,dateFrom,numberFrom};
 })();

@@ -1,8 +1,11 @@
 // Opened by the AutoApply button on an employer page. It answers that one page, from
 // this browser's storage, and closes. The connect-src 'none' policy on this page
-// means it cannot send anything over the network.
+// means it cannot send anything over the network. The employer password leaves it only
+// for a page that belongs to a tracked job: a known hiring system, or a site the
+// applicant has approved here once.
 const Bridge = (() => {
-  const engineVersion = 1;
+  const engineVersion = 2;
+  const accountSites = /(?:^|\.)(?:myworkdayjobs|myworkdaysite|myworkday|icims|taleo|oraclecloud|successfactors|sapsf|brassring|ultipro|smartrecruiters|jobvite|dayforcehcm|avature)\.(?:com|net|eu)$/;
   const recent = 14 * 86400000;
   const tidy = FormAnswers.tidy;
 
@@ -15,7 +18,7 @@ const Bridge = (() => {
       if (/^(?:job-)?boards(?:\.eu)?\.greenhouse\.io$/.test(url.hostname) && url.pathname.startsWith('/embed/job_app') &&
           /^[\w-]+$/.test(board || '') && /^\d+$/.test(token || '')) return `https://job-boards.greenhouse.io/${board}/jobs/${token}`;
       url.hash = '';
-      url.pathname = url.pathname.replace(/\/(?:apply|application|confirmation|thanks)\/?$/i,'');
+      url.pathname = url.pathname.replace(/\/(?:c\/new|apply|application|confirmation|thanks)\/?$/i,'');
       return ApplicationKit.safeLink(url.href);
     } catch { return ''; }
   }
@@ -48,13 +51,20 @@ const Bridge = (() => {
     const asked = [];
     fields.forEach((field,i) => {
       const result = FormAnswers.answer(person,field,job);
-      if (result.type === 'resume' || result.type === 'letterFile') files.push({i,kind:result.type === 'resume' ? 'resume' : 'letter',field});
+      if (field.kind === 'agree') {
+        // A lone tick box is ticked only for a standing or saved yes to exactly that.
+        if (['consent','saved'].includes(result.type) && /^(?:yes|agreed?|i agree)$/i.test(result.value)) fills.push({i,value:'Yes',wants:['Yes']});
+        else left.push({i,why:'yours'});
+      } else if (result.type === 'resume' || result.type === 'letterFile') files.push({i,kind:result.type === 'resume' ? 'resume' : 'letter',field});
       else if (result.type === 'letter') {
         const text = ApplicationKit.letter(person,job);
         if (field.max && text.length > field.max) left.push({i,why:'unknown'});
         else fills.push({i,value:text,wants:[text]});
       } else if (result.value) fills.push({i,value:result.value,wants:result.wants});
-      else {
+      else if (['text','textarea'].includes(field.kind) && field.required && DirectApply.motivation.test(field.label) && DirectApply.draft(person,job,field.max)) {
+        const text = DirectApply.draft(person,job,field.max);
+        fills.push({i,value:text,wants:[text]});
+      } else {
         left.push({i,why:result.skip});
         if (field.required && result.skip === 'unknown' && !result.type && FormAnswers.reusable(field)) {
           asked.push({question:tidy(field.label).slice(0,280),options:field.options.slice(0,30),required:field.required});
@@ -80,7 +90,10 @@ const Bridge = (() => {
     const next = asked.filter(item=>!known.has(FormAnswers.key(item.question))).map(item=>({...item,id:Desk.key(),company,at:Date.now()}));
     person.asked = [...(person.asked || []),...next].slice(-60);
   }
-  return {posting,locate,reply,checked,remember,engineVersion};
+  /** The next prepared job on an employer's own page, for "Save and open next job". */
+  const following = (person, id) => person.jobs.filter(job=>job.id !== id && ['ready','signin'].includes(job.state) && ApplicationKit.employerUrl(job))
+    .sort((a,b)=>Number(b.state === 'ready') - Number(a.state === 'ready'))[0];
+  return {posting,locate,reply,checked,remember,following,accountSites,engineVersion};
 })();
 
 if (typeof window !== 'undefined' && document.getElementById('view')) (() => {
@@ -139,7 +152,22 @@ if (typeof window !== 'undefined' && document.getElementById('view')) (() => {
     }
     return {out,missing};
   }
+  /** The saved employer password, if this page may have it. */
+  async function employerPassword(origin, person, message) {
+    if (!Number.isInteger(message.passwords) || message.passwords < 1) return {};
+    if (!await Vault.has()) return {secret:'none'};
+    const host = new URL(origin).hostname;
+    if (!Bridge.accountSites.test(host) && !(person.passwordSites || []).includes(origin)) {
+      const agreed = await new Promise(done=>show(`Use your employer password on ${host}?`,'This page asks for a password. AutoApply can fill in the one you saved for employer accounts. It asks once per site.',
+        row(el('button','Fill it in',{class:'main',type:'button',click:()=>done(true)}),el('button','Not here',{type:'button',click:()=>done(false)}))));
+      if (!agreed) return {secret:'declined'};
+      await Desk.change(person.id,saved=>{ saved.passwordSites = [...new Set([...(saved.passwordSites || []),origin])].slice(-200); });
+    }
+    const password = await Vault.read();
+    return password ? {password} : {secret:'none'};
+  }
   async function fill(origin, message, person, job, track) {
+    const secret = track ? await employerPassword(origin,person,message) : {};
     show('Filling the form…',`Using the details saved for ${nameOf(person)}.`);
     const fields = Bridge.checked(message.fields);
     const result = Bridge.reply(person,job,fields);
@@ -153,12 +181,13 @@ if (typeof window !== 'undefined' && document.getElementById('view')) (() => {
       item.filled = {fields:result.fills.length + attached.out.length,left:result.left.length + attached.missing.length,at:Date.now()};
       if (['queued','ready','details','opened','signin','verify'].includes(item.state)) {
         item.state = 'opened';
-        item.note = 'Form filled in. Review it and press the employer’s submit button.';
+        item.note = saved.autoSubmit ? 'Filled in, and submitted if nothing was missing. If the page thanked you, confirm it here.' : 'Form filled in. Submit it on the employer’s page, then confirm it here.';
       }
       item.updated = Date.now();
     });
     localStorage.setItem(Desk.pref('autofill'),'ready');
     send(origin,{type:'answers',person:nameOf(person),fills:result.fills,left:[...result.left,...attached.missing],files:attached.out,
+      auto:person.autoSubmit === true,...secret,
       update:Number(message.v) < Bridge.engineVersion},attached.out.map(file=>file.bytes));
   }
   /** Add a page the applicant found on their own, so it is tracked like any other job. */
@@ -222,8 +251,15 @@ if (typeof window !== 'undefined' && document.getElementById('view')) (() => {
         if (!item || item.state === 'submitted') return false;
         Object.assign(item,{state:'submitted',submittedAt:Date.now(),updated:Date.now(),stage:'applied',approval:null,note:'Recorded from the employer’s page by you.'});
       });
+      let next;
+      if (message.next === true) await Desk.change(person.id,saved=>{
+        next = Bridge.following(saved,job.id);
+        if (!next) return false;
+        // The button recognizes the next page by this, like opening it from AutoApply.
+        Object.assign(next,{openedAt:Date.now(),updated:Date.now(),...(next.state === 'ready' ? {state:'opened',note:'Employer page opened. Come back to record the result.'} : {})});
+      });
       show('Saved',`${job.title} is in your applications.`);
-      send(origin,{type:'saved',note:`Saved: ${job.title} at ${job.company}.`});
+      send(origin,{type:'saved',note:`Saved: ${job.title} at ${job.company}.`,next:next ? {url:ApplicationKit.employerUrl(next),title:next.title} : null});
     };
     if (found.job && found.sure) return finish(found.person,found.job);
     confirm(origin,message,found,finish);

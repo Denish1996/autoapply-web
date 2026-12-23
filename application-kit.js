@@ -1,5 +1,5 @@
-// Public metadata is read anonymously. Only sendApproved() can transmit a profile;
-// employers with private integrations always use their own application page.
+// Public metadata is read anonymously. Only sendApproved() can transmit a profile, and
+// only to a hiring system with a public application API. Others use their own page.
 const ApplicationKit = (() => {
   const clean = value => String(value ?? '').replace(/\s+/g,' ').trim();
   const slug = value => /^[a-z0-9][a-z0-9_-]{0,149}$/i.test(value);
@@ -38,6 +38,15 @@ const ApplicationKit = (() => {
       if (host === 'jobs.lever.co' || host === 'jobs.eu.lever.co') return {ats:'lever', board, externalId:second, eu:host === 'jobs.eu.lever.co'};
       if (host === 'jobs.ashbyhq.com') return {ats:'ashby', board, externalId:second};
     }
+    const recruitee = /^([a-z0-9][a-z0-9-]{0,62})\.recruitee\.com$/.exec(host)?.[1];
+    if (recruitee && !/^(?:www|api|app|docs|support|help|status)$/.test(recruitee)) {
+      const offer = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?o\/([a-z0-9-]{1,200})(?:\/c\/new)?\/?$/i.exec(path)?.[1];
+      if (offer) return {ats:'recruitee', board:recruitee, externalId:offer};
+    }
+    if (host === 'www.careers-page.com' || host === 'careers-page.com') {
+      const hit = /^\/([\w-]{1,120})\/job\/([A-Z0-9]{4,20})(?:\/apply)?\/?$/.exec(path);
+      if (hit) return {ats:'manatal', board:hit[1], externalId:hit[2]};
+    }
     if (host.endsWith('.myworkdayjobs.com') && path.includes('/job/')) return {ats:'workday'};
     return {};
   }
@@ -54,12 +63,19 @@ const ApplicationKit = (() => {
       detailRef:Number.isSafeInteger(raw.detailRef?.row) && raw.detailRef.row >= 0 &&
         typeof raw.detailRef.version === 'string' && raw.detailRef.version.length < 160 ? raw.detailRef : null,
       ats:clean(raw.ats), board:clean(raw.board), externalId:clean(raw.externalId),
+      ...(/^\d{1,12}$/.test(String(raw.directId ?? '')) ? {directId:String(raw.directId)} : {}),
       resumeId:clean(raw.resumeId), id:Desk.key(), updated:Date.now(), state:'queued'
     };
     const {endpoint, ...metadata} = provider(url);
     Object.assign(item, metadata);
     item.identity = endpoint || JobSearch.identity(item);
     return item;
+  }
+  /** Where this job can be applied to from here with one click, or null. */
+  function direct(item) {
+    const ref = provider(item.url);
+    if (ref.endpoint) return ref;
+    return typeof DirectApply === 'undefined' ? null : DirectApply.reference(item);
   }
   function chooseResume(person, listing) {
     const selected = person.resumes.find(item => item.id === listing.resumeId);
@@ -117,15 +133,15 @@ const ApplicationKit = (() => {
     } else if (url.hostname === 'api.worklittle.com' && provider(source).endpoint) {
       const ref = provider(source);
       return `https://jobs.worklittle.com/${ref.board}`;
+    } else if ((provider(source).ats === 'recruitee' || direct(item)?.ats === 'recruitee') && !/\/c\/new\/?$/.test(url.pathname)) {
+      url.pathname = url.pathname.replace(/\/$/,'') + '/c/new';
     }
     return url.href;
   }
   function hint(item) {
     switch (provider(item.url).ats) {
-      case 'workday': return 'Choose Autofill with Resume if offered. Use your existing employer account, or create one only when you can check your inbox.';
-      case 'greenhouse': return 'Use MyGreenhouse Quick Apply if offered. Review the employer’s questions before you submit.';
-      case 'lever': case 'ashby': return 'Open the application form, choose your résumé first, then check the fields filled by the employer.';
-      default: return 'Open the employer’s form and use browser autofill or your résumé. Return here after the employer confirms submission.';
+      case 'workday': return 'Open the form and press the AutoApply button on each step, including the account page. Keep your inbox open in case Workday emails a code.';
+      default: return 'This employer only accepts applications on its own page. Open it and press the AutoApply button to fill it in.';
     }
   }
   async function publicData(url, signal) {
@@ -193,7 +209,7 @@ const ApplicationKit = (() => {
       const stop = () => end('');
       if (signal.aborted) return stop();
       try {
-        worker = new Worker('./career-index-v1.js?v=5');
+        worker = new Worker('./career-index-v1.js?v=6');
         signal.addEventListener('abort',stop,{once:true});
         worker.onmessage = event => end(event.data.description);
         worker.onerror = stop;
@@ -207,6 +223,7 @@ const ApplicationKit = (() => {
     const item = job(raw);
     const indexed = await indexedDetails(item,signal);
     if (indexed.description) return indexed;
+    if (direct(item)?.ats && !provider(item.url).endpoint) return DirectApply.describe(item,signal).catch(()=>({}));
     return ['greenhouse','lever','ashby'].includes(provider(item.url).ats) ? publishedDetails(item,signal).catch(()=>({})) : {};
   }
   // https://docs.worklittle.com/business/api/public-job-board
@@ -284,6 +301,7 @@ const ApplicationKit = (() => {
     const resume = chooseResume(person,item);
     const common = {resumeId:resume?.id || item.resumeId || '',preparedAt:Date.now(),spec:null,questions:[]};
     if (FreshJobs.inspect(item).freshness.closed) return {...common, state:'closed',note:'The listing has closed.'};
+    if (!ref.endpoint && direct(item)) return DirectApply.prepare(person,item,signal);
     if (ref.endpoint) {
       const data = await publicData(ref.endpoint,signal);
       return {...common,...assess(data,ref,person,item,resume)};
@@ -316,6 +334,7 @@ const ApplicationKit = (() => {
   }
   async function payload(person,item,signal) {
     const spec = item.spec;
+    if (spec.ats) return DirectApply.payload(person,item,signal);
     const data = fields(person);
     const body = {};
     if (spec.alerts) body.similar_job_alerts = false;
@@ -331,6 +350,7 @@ const ApplicationKit = (() => {
     return JSON.stringify(body);
   }
   async function sendApproved(item, body, signal) {
+    if (item.spec?.ats) return DirectApply.send(item,body,signal);
     const ref = provider(item.url);
     if (!ref.endpoint || item.state !== 'sending' || !item.approval || item.approval !== JSON.stringify(item.spec)) {
       throw new Error('Approval missing.');
@@ -353,6 +373,6 @@ const ApplicationKit = (() => {
     if (response.status === 400 && code === 'duplicate_application') return {state:'check',note:'The employer reports an existing application. Verify before taking any other action.'};
     throw new Error('No reliable receipt. Check the employer before trying again.');
   }
-  return {job, safeLink, provider, fields, chooseResume, known, sensitive, letter, employerUrl, hint,
+  return {job, safeLink, provider, direct, readFile, fields, chooseResume, known, sensitive, letter, employerUrl, hint,
     assess, prepare, describe, payload, sendApproved};
 })();
