@@ -26,20 +26,95 @@ function indexRow(job, i) {
   const source = `Daily index from Stapply, updated ${displayDay(job.indexedAt)}. Check the original posting before applying.`;
   const stamp = job.freshness.live ? '<span class="good">Verified open</span>' : `Indexed ${esc(displayDay(job.indexedAt))}`;
   const link = `href="${esc(job.url)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"`;
-  const match = job.score == null ? '' : `<span class="good">${job.score}% title fit · </span>`;
+  const match = !job.score ? '' : `<span class="good">${job.score}% title fit · </span>`;
   return `<div class="jrow index-row" data-index-row="${i}">${logoFor(job.company)}
-    <div class="jmain"><a class="jt" ${link}>${esc(job.title)}</a>
+    <div class="jmain"><a class="jt" data-preview ${link}>${esc(job.title)}</a>
       <div class="jm">${esc(job.company)} · ${esc(job.location.slice(0,95))}${style} · Posted ${esc(displayDay(job.postedAt))}</div>
       <div class="jk">${match}<span title="${esc(source)}">${esc(label)} · ${stamp}</span>${job.evidence?.term ? ` · ${esc(job.evidence.reason)}: ${esc(job.evidence.term)}` : ''}</div>
     </div>
     <div class="listing-actions">
+      <button class="tbtn quiet" data-pick="hide" aria-label="Hide ${esc(job.title)}">Hide</button>
       <button class="tbtn" data-pick="queue" title="Prepare this job in the queue. No submission.">＋ Queue</button>
-      <button class="tbtn" data-pick="hide" aria-label="Hide ${esc(job.title)}">Hide</button>
       <button class="tbtn send" data-pick="apply" title="Prepare this application and review your next step">Apply ${ICON.arrowUp}</button>
     </div>
   </div>`;
 }
 let redrawLocation;
+/** Roles to browse before anything is typed: saved searches, then the applicant's own titles. */
+function browseTerms(person, f) {
+  if (person.search.keywords.length) return person.search.keywords;
+  if (f.everything) return [];
+  return ownRoles(person);
+}
+function ownRoles(person) {
+  const titles = [person.profile.currentTitle,...person.resumes.flatMap(resume=>resume.targetTitles)].filter(Boolean);
+  const seen = new Map(titles.map(title=>[JobSearch.clean(title),title.replace(/[,"|]+/g,' ').trim()]));
+  return [...seen.values()].filter(Boolean).slice(0,4);
+}
+actions.browseAll = (id) => {
+  S.feed.everything = id === 'all';
+  saveFeed();
+  CareerIndex.cancel();
+  refreshFeed();
+};
+/** Read a posting without leaving the page. No profile data is sent to fetch it. */
+async function previewJob(job) {
+  closeDrawer();
+  const person = S.user;
+  const controller = new AbortController();
+  S.preview = {job,controller};
+  document.body.classList.add('drawer-open');
+  const facts = [job.location.slice(0,120),job.workplace && !job.location.toLowerCase().includes(job.workplace) ? job.workplace : '',
+    `Posted ${displayDay(job.postedAt)}`].filter(Boolean);
+  $('#drawer').innerHTML = `<div class="drawer-bg" data-do="close"></div><div class="drawer job-panel preview" role="dialog" aria-modal="true" aria-labelledby="previewTitle">
+    <div class="row drawer-head">${job.freshness.live ? '<span class="chip submitted">Verified open</span>' : `<span class="chip">Indexed ${esc(displayDay(job.indexedAt))}</span>`}
+      <span class="spacer"></span><button class="btn sm ghost" data-do="close" aria-label="Close">${ICON.x}</button></div>
+    <div class="preview-title">${logoFor(job.company)}<div><h1 id="previewTitle">${esc(job.title)}</h1><div>${esc(job.company)}</div></div></div>
+    <p class="muted">${facts.map(esc).join(' · ')}</p>
+    <div class="row preview-actions"><button class="btn primary" data-preview-pick="apply">Apply</button>
+      <button class="btn" data-preview-pick="queue">＋ Queue</button><button class="btn ghost" data-preview-pick="hide">Hide</button>
+      <span class="spacer"></span><a class="original-link online-only" href="${esc(job.url)}" target="_blank" rel="noopener noreferrer">Original posting ${ICON.ext}</a></div>
+    <div id="previewFit"></div>
+    <div id="previewText" aria-busy="true"><div class="skeleton text">${'<i></i>'.repeat(7)}</div></div></div>`;
+  $('.drawer .drawer-head [data-do="close"]').focus();
+  $('.preview-actions').onclick = async event => {
+    const pick = event.target.closest('[data-preview-pick]')?.dataset.previewPick;
+    if (!pick) return;
+    const done = await pickJob(job,pick,person.id).catch(fail);
+    if (done !== false && S.preview?.job === job) closeDrawer();
+  };
+  updateOnlineControls();
+  let detail = {};
+  try { detail = await ApplicationKit.describe(job,controller.signal); }
+  catch { /* The original posting is always one tap away. */ }
+  if (controller.signal.aborted || S.preview?.job !== job || !$('#previewText')) return;
+  const box = $('#previewText');
+  box.removeAttribute('aria-busy');
+  if (!detail.description) {
+    box.innerHTML = '<p class="muted">The full description isn’t available here. Open the original posting to read it.</p>';
+    return;
+  }
+  const skills = ApplicationMaterials.skillsMatching(person.profile,ApplicationKit.chooseResume(person,job),detail.description,8);
+  if (skills.length) $('#previewFit').innerHTML = `<div class="fit"><strong>On your résumé or profile</strong><div class="row">${skills.map(skill=>`<span class="chip submitted">${esc(skill)}</span>`).join('')}</div></div>`;
+  box.innerHTML = `<h2>About this job</h2><div class="posting-text">${esc(detail.description)}</div>`;
+}
+/** Shared by the list and the preview. */
+async function pickJob(job, pick, owner) {
+  if (owner !== S.userId) return false;
+  if (pick === 'hide') {
+    await Desk.change(owner,person => {
+      person.hidden = [...new Set([...person.hidden, JobSearch.identity(job)])].slice(-1000);
+    });
+    toast('Hidden. Manage hidden jobs in Job preferences.');
+    return true;
+  }
+  const id = await DeviceQueue.add([job]);
+  if (id && pick === 'apply') {
+    openJob(id);
+    return false;
+  }
+  return true;
+}
 function addJobDialog(initial='') {
   const owner = S.userId;
   const root = $('#modal');
@@ -348,22 +423,20 @@ VIEWS.jobs = async (v) => {
     }
   };
   $('#feedList').onclick = async event => {
+    const row = event.target.closest('[data-index-row]');
+    const job = row && S.feedData?.rows[Number(row.dataset.indexRow)];
+    if (!job || f.uid !== S.userId) return;
+    // A plain click reads the posting here. Ctrl, Shift or middle click still opens it in a tab.
+    if (event.target.closest('[data-preview]')) {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.button) return;
+      event.preventDefault();
+      return previewJob(job).catch(fail);
+    }
     const action = event.target.closest('[data-pick]');
-    if (!action || f.uid !== S.userId) return;
-    const job = S.feedData?.rows[Number(action.closest('[data-index-row]').dataset.indexRow)];
-    if (!job) return;
+    if (!action) return;
     action.disabled = true;
-    try {
-      if (action.dataset.pick === 'hide') {
-        await Desk.change(f.uid,person => {
-          person.hidden = [...new Set([...person.hidden, JobSearch.identity(job)])].slice(-1000);
-        });
-        toast('Hidden. Manage hidden jobs in Job preferences.');
-      } else {
-        const id = await DeviceQueue.add([job]);
-        if (id && action.dataset.pick === 'apply') openJob(id);
-      }
-    } catch (error) { fail(error); }
+    try { await pickJob(job,action.dataset.pick,f.uid); }
+    catch (error) { fail(error); }
     finally { action.disabled = false; }
   };
   $('#linkrow').onclick = event => {
@@ -415,7 +488,7 @@ function refreshFeed(quiet=false,force=false) {
   redrawLocation = () => {
     if (f.uid !== S.userId || S.tab !== 'jobs' || S.feed !== f || !$('#feedList')) return;
     const p = S.user;
-    const query = f.query || p.search.keywords.join(', ');
+    const query = f.query || browseTerms(p,f).join(', ');
     const current = CareerIndex.results({...f,query},p.search,redrawLocation);
     const plan = JobSearch.compile(query);
     const exclude = new Set(p.hidden);
@@ -486,12 +559,15 @@ function paintFeed(d) {
   const verified = d.rows.filter(j=>j.freshness.live).length;
   $('#freshState').textContent = !navigator.onLine ? 'Offline' : `${verified} verified open`;
   $('#refreshJobs').disabled = d.indexBusy || !navigator.onLine;
-  $('#countryScope').innerHTML = !f.query && s.keywords.length ? `Saved search: ${esc(s.keywords.join(', '))} · ${tabButton('preferences','Edit','ghost')}` : '';
+  const roles = !f.query && !s.keywords.length ? ownRoles(S.user) : [];
+  $('#countryScope').innerHTML = !f.query && s.keywords.length ? `Saved search: ${esc(s.keywords.join(', '))} · ${tabButton('preferences','Edit','ghost')}` :
+    !roles.length ? '' : f.everything ? `Showing every role · ${button('browseAll',`Show jobs for ${esc(roles[0])}`,'ghost','mine')}` :
+    `Recommended for <strong>${esc(roles.join(', '))}</strong> · ${button('browseAll','Show all jobs','ghost','all')}`;
   let empty = 'No results in this batch. Try Search more employers, a different title or a wider location.';
   if (f.view === 'foryou' || f.min) empty = 'No matching titles. Set your current role in Profile or add résumé target titles.';
   if (!navigator.onLine) empty = 'Reconnect to search. Your saved applications are still in Queue.';
-  if (d.indexBusy) empty = 'Searching recent postings…';
   $('#feedList').innerHTML = d.total ? `<div class="jlist">${d.rows.slice(0,shown).map(indexRow).join('')}</div>` :
+    d.indexBusy ? `<div class="skeleton" role="status" aria-label="Searching recent postings">${'<div class="sk-row"><b></b><span><i></i><i></i></span></div>'.repeat(6)}</div>` :
     `<div class="card empty"><div class="big">${ICON.search}</div><p>${empty}</p></div>`;
   $('#leftpill').innerHTML = `${button('add','＋ Add by link')} ${tabButton('queue','View queue')}`;
   const queue = DeviceQueue.counts(S.user);

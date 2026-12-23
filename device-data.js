@@ -15,6 +15,13 @@ const DeviceData = (() => {
         Number.isFinite(value) ? value : null : limit(value,600);
     }
     if (record?.screening) profile.screening = ApplicantSetup.savedScreening(record);
+    else if (record?.workAuthorization) {
+      // Older profiles stored these for the applicant's own country.
+      const yesNo = value => value === true ? 'yes' : value === false ? 'no' : '';
+      const old = record.workAuthorization;
+      profile.screening = ApplicantSetup.savedScreening({screening:{countryCode:JobCountries.resolve(limit(record.location?.country,80)),
+        authorized:yesNo(old.authorized),sponsorship:yesNo(old.requiresSponsorship),relocation:record.willingToRelocate === true ? 'yes' : ''}});
+    }
     return profile;
   }
   function entries(source) {
@@ -46,6 +53,7 @@ const DeviceData = (() => {
       if (raw.format === 'autoapply-device-v2') {
         item.descriptionOverride = ApplicationMaterials.description(row.descriptionOverride);
         if (typeof row.letterOverride === 'string') item.letterOverride = row.letterOverride.trim().slice(0,8000);
+        if (typeof row.notes === 'string') item.notes = row.notes.trim().slice(0,3000);
       }
       if (state === 'submitted') {
         item.state = 'submitted';
@@ -70,23 +78,60 @@ const DeviceData = (() => {
     }
     return next;
   }
-  function backup(person) {
+  const encode = async blob => {
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let text = '';
+    for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i,i + 32768));
+    return btoa(text);
+  };
+  /** Résumé files inside an export, checked before they are stored. */
+  function filesFrom(raw) {
+    const out = [];
+    for (const row of (Array.isArray(raw?.resumes) ? raw.resumes : []).slice(0,20)) {
+      const name = limit(row?.name,180);
+      const word = /\.docx$/i.test(name);
+      if (!word && !/\.pdf$/i.test(name) || typeof row.data !== 'string') continue;
+      try {
+        const bytes = Uint8Array.from(atob(row.data),c=>c.charCodeAt(0));
+        const head = String.fromCharCode(...bytes.subarray(0,4));
+        if (!bytes.length || bytes.length > 20*1024*1024 || head !== (word ? 'PK\u0003\u0004' : '%PDF')) continue;
+        const type = word ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'application/pdf';
+        out.push({resume:{id:Desk.key(),name,size:bytes.length,targetTitles:words(row.targetTitles),isDefault:row.isDefault === true,skills:words(row.skills)},
+          blob:new File([bytes],name,{type})});
+      } catch { /* Skip a damaged file and keep the rest. */ }
+    }
+    const main = out.findIndex(({resume})=>resume.isDefault);
+    out.forEach(({resume},i)=>{ resume.isDefault = i === Math.max(0,main); });
+    return out;
+  }
+  async function backup(person) {
     const {profile,answers,search} = person;
-    const jobs = person.jobs.map(({url,title,company,location,state,postedAt,application_deadline,submittedAt,stage,verifyAt,countryCode,descriptionOverride,letterOverride})=>
-      ({url,title,company,location,state,postedAt,application_deadline,submittedAt,stage,verifyAt,countryCode,descriptionOverride,letterOverride}));
-    return {format:'autoapply-device-v2',profile,answers,search,jobs};
+    const jobs = person.jobs.map(({url,title,company,location,state,postedAt,application_deadline,submittedAt,stage,verifyAt,countryCode,descriptionOverride,letterOverride,notes})=>
+      ({url,title,company,location,state,postedAt,application_deadline,submittedAt,stage,verifyAt,countryCode,descriptionOverride,letterOverride,notes}));
+    const resumes = [];
+    for (const {id,name,targetTitles,isDefault,skills} of person.resumes) {
+      const blob = await Desk.file(person.id,id);
+      if (blob) resumes.push({name,targetTitles,isDefault,skills,data:await encode(blob)});
+    }
+    return {format:'autoapply-device-v2',profile,answers,search,jobs,resumes};
   }
   async function offer(raw) {
     const next = fromRecord(raw);
+    const files = filesFrom(raw);
     const owner = S.userId;
-    const confirmed = await modal({title:'Import as a new device profile?',
-      body:`<p><b>${esc(fullName(next))}</b> · ${next.jobs.length} tracked jobs. This copy will belong to your signed-in account on this device. Other profiles are unchanged.</p>
-        <p>The queue can prepare saved jobs after import. Nothing will be submitted. Add your résumé file again in Résumés.</p>`,ok:'Import profile'});
+    const confirmed = await modal({title:'Import as a new profile?',
+      body:`<p><b>${esc(fullName(next))}</b> · ${next.jobs.length} tracked jobs · ${files.length} résumé ${files.length === 1 ? 'file' : 'files'}. Other profiles on this device stay as they are.</p>
+        <p>Saved jobs can be prepared after import. Nothing is submitted.</p>`,ok:'Import profile'});
     if (!confirmed || owner !== S.userId) return;
-    const imported = await Desk.change(next.id,p=>{ Object.assign(p,next); },{create:true});
+    next.resumes = files.map(({resume})=>resume);
+    next.setupDone = !!(next.profile.firstName && files.length);
+    const imported = await Desk.change(next.id,(p,storage)=>{
+      Object.assign(p,next);
+      for (const {resume,blob} of files) storage.put(resume.id,blob);
+    },{create:true,blobs:true});
     showPerson(imported);
     visit(next.jobs.length ? 'queue':'profile');
-    toast('Imported on this device. Remember to add your résumé.');
+    toast(files.length ? 'Imported on this device.' : 'Imported on this device. Remember to add your résumé.');
   }
   function groups(rows) {
     const byWorkspace = new Map();
@@ -136,23 +181,23 @@ const DeviceData = (() => {
   return {offer,backup,fromRecord,restoreBackups,restoreDevice};
 })();
 VIEWS.device = v => {
-  v.innerHTML = `<h1>Device data</h1><p class="sub">Your device profiles and queue are kept separately for each sign-in in this browser. They don’t sync between devices. Use a private browser profile, not a shared or public computer. Clearing site data removes these records.</p>
+  v.innerHTML = `<h1>Device data and backup</h1><p class="sub">Your profiles and queue live in this browser and don’t sync by themselves. Use a private device.</p>
     <section class="card"><h2>${esc(fullName(S.user))}</h2><p>${S.user.jobs.length} tracked jobs · ${S.user.resumes.length} résumés</p>
-      <div class="row">${button('person','＋ Add another person')}${button('backup','Export data')}${button('deletePerson','Delete profile','danger')}</div>
-      <p class="muted">Exports contain personal details, saved answers and job history in plain text. Keep them private. Résumé files are not included.</p>
-      <label class="f"><span>Import an AutoApply device export</span><input type="file" id="restoreFile" accept="application/json,.json"></label>
+      <div class="row">${button('backup',`${ICON.download} Export everything`,'primary')}${button('person','＋ Add another person')}${button('deletePerson','Delete profile','danger')}</div>
+      <p class="muted">The export holds your details, answers, job history and résumé files in plain form. Keep it private.</p>
     </section>
-    <section class="card"><h2>Previous profiles</h2>
-      <p>Restore any profiles and tracked jobs your account is allowed to see from the previous backup. Restoring adds missing copies without overwriting your device profiles or submitting any jobs.</p>
+    <section class="card"><h2>Move to another device</h2>
+      <p>Export here, sign in to AutoApply on the other device, then import that file there.</p>
+      <label class="f"><span>Import an AutoApply export</span><input type="file" id="restoreFile" accept="application/json,.json"></label></section>
+    <section class="card"><h2>Profiles from the old website</h2>
+      <p>Bring back profiles and tracked jobs your account may see. Existing profiles are never overwritten.</p>
       ${button('restorePrevious','Check for saved profiles')}
-      <p class="muted">A backup doesn’t include downloadable résumé files. Add those in Résumés. New edits and the application queue stay in this browser.</p></section>
-    <section class="card"><h2>How applications work</h2><p>The queue checks listings and prepares your saved information on this device. On supported public Worklittle forms, review details and approve a direct submission. Other employers require you to finish on their website. Your profile isn’t shared with the job index.</p>
-    ${tabButton('mail','Email verification')}${tabButton('queue','Open queue')}</section>`;
+      <p class="muted">Old backups don’t contain résumé files. Add those in Résumés.</p></section>`;
   $('#restoreFile').onchange = async event=>{
     const file = event.target.files[0];
     if (!file) return;
     try {
-      if (file.size > 12*1024*1024) throw new Error('This export is too large.');
+      if (file.size > 150*1024*1024) throw new Error('This export is too large.');
       const raw = JSON.parse(await file.text());
       if (raw?.format !== 'autoapply-device-v2') throw new Error('Choose an AutoApply device export.');
       if (v.isConnected) await DeviceData.offer(raw);
@@ -181,8 +226,10 @@ VIEWS.family = v => {
 };
 actions.backup = async () => {
   const owner = S.userId;
-  if (!await modal({title:'Export personal information?',body:'This includes your profile, saved answers and job history. Store it privately. The export is not encrypted.',ok:'Download my data'}) || owner !== S.userId) return;
-  download(new Blob([JSON.stringify(DeviceData.backup(S.user),null,2)],{type:'application/json'}),'AutoApply-device.json');
+  if (!await modal({title:'Export personal information?',body:'This includes your profile, saved answers, job history and résumé files. Store it privately. The export is not encrypted.',ok:'Download my data'}) || owner !== S.userId) return;
+  const data = await DeviceData.backup(S.user);
+  if (owner !== S.userId) return;
+  download(new Blob([JSON.stringify(data)],{type:'application/json'}),'AutoApply-device.json');
 };
 actions.person = async () => {
   const id = Desk.key();

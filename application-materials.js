@@ -13,12 +13,15 @@ const ApplicationMaterials = (() => {
       const value = code[1].toLowerCase() === 'x' ? parseInt(code.slice(2),16) : parseInt(code.slice(1),10);
       return value > 0 && value <= 0x10ffff && !(value >= 0xd800 && value <= 0xdfff) ? String.fromCodePoint(value) : '';
     });
-    return decode(decode(value.slice(0,48000)))
+    const text = decode(decode(value.slice(0,48000)))
       .replace(/<!--[\s\S]*?-->/g,' ')
       .replace(/<(script|style|iframe|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' ')
       .replace(/<\/?(?:br|p|div|li|ul|ol|h[1-6]|tr)\b[^>]*>/gi,'\n')
       .replace(/<\/?[a-z][^>]*>/gi,' ')
       .replace(/\r\n?/g,'\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ')
+      .replace(/(\p{Ll})\?(?=s? \p{Ll})(?=s )/gu,'$1’');
+    // Feeds that drop their line breaks leave "excellence.City of Delta" behind.
+    return text.replace(/(\p{Ll}[)”"]?[.!?:;])(?=\p{Lu}\p{L}*[ ,’'])/gu,'$1\n')
       .split('\n').map(compact).filter(Boolean).join('\n').slice(0,12000);
   }
   function countryFor(item) {
@@ -50,7 +53,7 @@ const ApplicationMaterials = (() => {
     return normalized.includes('now or in the future') ? yesNo(screen.sponsorship) : '';
   }
   const scoped = /\b(?:work authori[sz]ation|authori[sz]ed to work|eligible to work|right to work|work permit|sponsor\w*|visa)\b/i;
-  function skillsMatching(profile, resume, posting) {
+  function skillsMatching(profile, resume, posting, limit = 3) {
     const lower = posting.normalize('NFKC').toLowerCase();
     const candidates = [...(Array.isArray(resume?.skills) ? resume.skills : []), ...(Array.isArray(profile.skills) ? profile.skills : [])];
     return [...new Map(candidates.filter(value => typeof value === 'string')
@@ -58,7 +61,7 @@ const ApplicationMaterials = (() => {
       if (skill.length < 2 || skill.length > 50 || /[<>{}]/.test(skill)) return false;
       const term = skill.normalize('NFKC').toLowerCase().replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
       return new RegExp(`(?:^|[^\\p{L}\\p{N}])${term}(?=$|[^\\p{L}\\p{N}])`,'u').test(lower);
-    }).slice(0,3);
+    }).slice(0,limit);
   }
   function focusOf(posting, skills) {
     const ignore = /(?:https?:|www\.|@|salary|eeo|equal opportunity|eligib|sponsorship|authorization|background check|privacy|disclosure|password|(?:you|we) (?:are|offer|provide) |ignore (?:all|previous)|system prompt|range is|benefits)/i;
@@ -77,12 +80,15 @@ const ApplicationMaterials = (() => {
     const matched = skillsMatching(profile,resume,posting);
     const focus = focusOf(posting,matched);
     const intro = title ? `I’m applying for the ${title} role${company ? ` at ${company}` : ''}.` : 'I’m writing to apply for the position advertised on your careers site.';
-    const hook = focus ? ` I was especially interested in this part of the posting: “${focus.replace(/[.!?]+$/,'')}.”` : '';
-    const background = contact.title ? `My background includes work as ${contact.title}${contact.company ? ` at ${contact.company}` : ''}.` : '';
-    const skills = matched.length ? `I can bring experience with ${new Intl.ListFormat('en',{type:'conjunction'}).format(matched)} to the role.` : '';
+    const hook = focus ? ` One responsibility in the posting stood out to me: “${focus.replace(/[.!?]+$/,'')}.”` : '';
+    const list = values => new Intl.ListFormat('en',{type:'conjunction'}).format(values);
+    const years = Number(contact.years);
+    const background = contact.title ? `My current or most recent role is ${contact.title}${contact.company ? ` at ${contact.company}` : ''}` +
+      `${years > 0 ? `, and I have ${years} ${years === 1 ? 'year' : 'years'} of experience` : ''}.` : '';
+    const skills = matched.length ? `Your posting mentions ${list(matched)}, which ${matched.length === 1 ? 'is' : 'are'} part of the experience on my résumé.` : '';
     return [`Dear ${company ? company + ' hiring team' : 'Hiring team'},`, intro + hook,
-      [background,skills].filter(Boolean).join(' '), 'I’d welcome the chance to discuss how I could contribute. Thank you for your consideration.',
+      [background,skills].filter(Boolean).join(' '), `I’d welcome the chance to talk about how I could contribute${company ? ` at ${company}` : ''}. Thank you for your time and consideration.`,
       ['Best regards,',contact.name,contact.email].filter(Boolean).join('\n')].filter(Boolean).join('\n\n');
   }
-  return {description, key, sensitive, scoped, recurring, countryFor, letter};
+  return {description, key, sensitive, scoped, recurring, countryFor, skillsMatching, letter};
 })();

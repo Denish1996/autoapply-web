@@ -106,6 +106,12 @@ async function readGroup(index, group, signal) {
   return ColumnReader.parquetReadObjects({file,metadata:index.metadata,columns:fields,compressors,rowStart:start,rowEnd:end});
 }
 const employmentTypes = {fulltime:'fulltime',parttime:'parttime',contract:'contract',contractor:'contract',intern:'internship',internship:'internship'};
+// Some feeds arrive with "Workers? Safety" for an apostrophe and all-lowercase titles.
+const restore = value => String(value).trim().replace(/(\p{L})\?(?=\p{Ll}|s? \p{Lu})/gu,'$1’');
+const heading = value => {
+  const text = String(value).trim().replace(/(\p{L})\?(?=\p{Ll})/gu,'$1’');
+  return /\p{Lu}/u.test(text.replace(/\([^)]*\)/g,'')) ? text : text.replace(/\p{Ll}/u,letter=>letter.toUpperCase());
+};
 const prospect = /\b(talent (?:community|pool|network)|future (?:opportunities|openings)|general application|expression of interest|join our network|nonpublic postings|internal (?:applicants|candidates) only)\b/i;
 function select(raw, index, filter, plan, now) {
   if (raw.is_stale || !raw.title || !raw.company || !raw.location || !raw.url) return;
@@ -123,7 +129,7 @@ function select(raw, index, filter, plan, now) {
   const url = JobSearch.safeListing(index.source,raw.url);
   if (!url) return;
   const job = {
-    catalog:index.source, title:raw.title.trim().slice(0,210), company:raw.company.trim().slice(0,150),
+    catalog:index.source, title:heading(raw.title).slice(0,210), company:restore(raw.company).slice(0,150),
     location:raw.location.trim().slice(0,480), countryCode:country, url, evidence,
     employment:employmentTypes[JobSearch.clean(raw.employment_type).replaceAll(' ','')],
     postedAt:raw.posted_at, application_deadline:deadline, indexedAt:index.updated,

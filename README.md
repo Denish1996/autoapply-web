@@ -1,16 +1,30 @@
 # AutoApply
 
-[Open AutoApply](https://denish1996.github.io/autoapply-web/) on your phone or computer. The site is hosted on GitHub Pages; search, résumé reading, profile, preparation and queue management run in the browser. No cloud application worker, extension or install is required. Sign-in uses the existing AutoApply accounts in Supabase, not the old application server.
+[Open AutoApply](https://denish1996.github.io/autoapply-web/) on your phone or computer. The site is hosted on GitHub Pages. Search, résumé reading, letters, the queue and form filling all run in the browser. There is no application server and no extension. Sign-in uses Supabase accounts.
 
-1. Sign in with your existing email and password. If that password does not work, use **Forgot password**. Authorized legacy profiles show under **Applying as**. Open **Application setup** once per applicant to review contact details, attach a résumé and save common screening answers. Work authorization and sponsorship are reused only for the matching country and question. You can use your AutoApply email as the application contact or save another address for this applicant.
-2. Use **Queue**, **Apply** or **Add by link**. The queue prepares jobs while the tab is visible and online. Going offline, locking your phone or closing the tab pauses processing; opening AutoApply in the same browser resumes it. **Stop** persists across reloads until you select **Resume**. Queue progress distinguishes prepared jobs from submitted applications. **Enable alerts** in Queue is optional; device notifications depend on browser support and permission.
-3. For supported [Worklittle](https://docs.worklittle.com/business/api/public-job-board) boards with a compatible public form, review the listed fields and select **Send application**. Only that employer receives the previewed information, supported saved answers and the selected résumé if requested. A successful receipt is shown in **Applications**. If a send was interrupted without a receipt, check the employer instead of submitting twice. The **Cover letter** panel drafts from the employer and role plus the public job description when available. It uses matching profile or résumé skills without inventing experience. Edit it or paste the posting if the description is unavailable. Other boards use **Open application**: reuse the prepared copyable details and selected résumé, complete the form and confirm submission in AutoApply when it succeeds. Job search and queueing alone never submit to an employer.
-4. Complete CAPTCHA, sign-in and email verification on the employer site. Use a separate password saved in your browser or phone’s password manager; AutoApply never reuses your sign-in password. **Employer asks me to sign in** saves that step with your application email ready to copy. Open your inbox before requesting a code or link. Use **Waiting for email** to save your place; if it expires, use **Resend** on the employer site when you return. AutoApply does not send or read verification emails, create employer accounts, or keep running in the background.
+## How it works
 
-Your account and legacy backup are available through Supabase. New profile edits, résumé binaries and the queue are saved separately for each signed-in account in the current browser, not synced. Sign out on a shared device; clearing site data deletes local copies. **Manage device data** has a settings and tracker export and **Check for saved profiles**. Authorized backups are copied without overwriting a device profile or authorizing a submission. Add any missing résumé files in **Résumés**.
+1. **Sign in or create an account.** New accounts confirm their email first. If an older password does not work, use **Forgot password**. Existing profiles that your account may see appear under **Applying as**. **Application setup** collects contact details, a résumé and common screening answers once.
+2. **Find jobs and queue them.** Select a title to read the posting in AutoApply. The queue prepares each job (résumé, answers and a letter written from that employer’s posting) while the tab is visible and online. Leaving pauses it; returning resumes it. **Stop** holds until you press **Resume**.
+3. **Fill the employer’s form with the Autofill button.** This is a bookmark, set up once under **Autofill button**. Open the application, press it, and it fills the empty fields it is sure about, attaches the résumé and letter, and lists required fields that are left. New employer questions appear under **For you**; answer once and they fill next time.
+4. **Review and submit on the employer’s site.** Then choose **I submitted it** so the tracker is right. For supported [Worklittle](https://docs.worklittle.com/business/api/public-job-board) boards, **Send application** submits directly after you approve the exact fields.
 
-The existing owner’s role is stored in Supabase Auth’s server-managed `app_metadata`, never granted from editable profile fields. Admins can open **Family & access → Manage or invite users in Supabase**. Use the project’s Auth Users console to manage accounts; the static site has no privileged key and does not serve legacy accounts or profiles directly.
+## What stays with the applicant
 
-See [the search guide](SEARCH.md) for data sources and filters. Run `node --test` to check search, location, queue and application adapter logic without sending applications.
+- The button never presses Submit and never fills passwords, CAPTCHAs, consent boxes, or identity and equal-opportunity questions.
+- Work authorization and sponsorship are filled only when the posting’s country matches the saved one and the question is clear.
+- Use a separate password for each employer, saved by your browser. AutoApply never keeps or reuses your sign-in password.
+- Open your inbox before requesting a verification email. **Waiting for an email** saves your place; use **Resend** on the employer’s site if the link expired. AutoApply does not read email.
+- Some employer sites block bookmarks like this one. Every job panel has the same details ready to copy.
 
-Workflow reference: [How applications work](https://docs.tsenta.com/product/how-auto-apply-works/) (public product documentation). AutoApply implements its own on-device preparation with supported public interfaces; it does not use Tsenta services.
+## Privacy
+
+`bridge.html` answers the button. It opens in a small window, checks which site is asking, and asks you before sharing details with a site it does not recognize. Its content policy blocks all network requests. The bookmark holds no personal data.
+
+Profiles, résumés and the queue are stored per account in the current browser and do not sync. **Device data and backup** exports everything, including résumé files, for import on another device. The export is not encrypted. Sign out on a shared device; clearing site data deletes local copies. The last account used in a browser can open its saved data offline.
+
+Admin access comes from Supabase Auth’s server-managed `app_metadata`, never from editable profile fields. Admins get a link to manage accounts in Supabase.
+
+## Development
+
+Plain JavaScript with no build step. Run `node --test` for search, location, queue, letter and form-filling checks; no test sends an application. When a script changes, update its `?v=` in the HTML and the list in `offline-shell.js`, and change that cache name. See [the search guide](SEARCH.md) for job sources.

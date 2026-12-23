@@ -193,7 +193,7 @@ const ApplicationKit = (() => {
       const stop = () => end('');
       if (signal.aborted) return stop();
       try {
-        worker = new Worker('./career-index-v1.js?kit=1');
+        worker = new Worker('./career-index-v1.js?v=5');
         signal.addEventListener('abort',stop,{once:true});
         worker.onmessage = event => end(event.data.description);
         worker.onerror = stop;
@@ -201,6 +201,13 @@ const ApplicationKit = (() => {
         worker.postMessage({detail:{source:item.catalog,url:item.url,detailRef:item.detailRef}});
       } catch { stop(); }
     });
+  }
+  /** Posting text for the preview panel. Sends no profile data. */
+  async function describe(raw,signal) {
+    const item = job(raw);
+    const indexed = await indexedDetails(item,signal);
+    if (indexed.description) return indexed;
+    return ['greenhouse','lever','ashby'].includes(provider(item.url).ats) ? publishedDetails(item,signal).catch(()=>({})) : {};
   }
   // https://docs.worklittle.com/business/api/public-job-board
   // Only an exact public board URL can select this adapter. Never use a listing's
@@ -347,5 +354,5 @@ const ApplicationKit = (() => {
     throw new Error('No reliable receipt. Check the employer before trying again.');
   }
   return {job, safeLink, provider, fields, chooseResume, known, sensitive, letter, employerUrl, hint,
-    assess, prepare, payload, sendApproved};
+    assess, prepare, describe, payload, sendApproved};
 })();

@@ -10,7 +10,8 @@ const ApplicantSetup = (() => {
     const val = value => value === 'yes' || value === 'no' ? value : '';
     const countryCode = JobCountries.resolve(existing.countryCode) || '';
     return {countryCode, authorized:countryCode ? val(existing.authorized) : '',
-      sponsorship:countryCode ? val(existing.sponsorship) : '', relocation:val(existing.relocation)};
+      sponsorship:countryCode ? val(existing.sponsorship) : '', relocation:val(existing.relocation),
+      onsite:val(existing.onsite), over18:val(existing.over18)};
   }
   function selector(key,label,current,help='') {
     return `<label class="f"><span>${esc(label)}</span><select name="${key}">
@@ -58,7 +59,9 @@ const ApplicantSetup = (() => {
           </select></label>
           ${selector('authorized','Are you legally authorized to work in that country?',screen.authorized)}
           ${selector('sponsorship','Will you now or in the future require visa sponsorship there?',screen.sponsorship)}
-          ${selector('relocation','Are you generally willing to relocate?',screen.relocation,'Answer location-specific questions yourself.')}</div>
+          ${selector('relocation','Are you generally willing to relocate?',screen.relocation,'Answer location-specific questions yourself.')}
+          ${selector('onsite','Can you work on-site or hybrid in your own city?',screen.onsite,'Used only for jobs in your city.')}
+          ${selector('over18','Are you at least 18 years old?',screen.over18)}</div>
           <p class="muted">You can add employer-specific reusable questions under Profile → Saved answers. Never save passwords, verification codes or identity numbers as answers.</p>
         </section>
         <div class="row save-actions"><button class="btn primary" id="saveSetup">Save application profile</button></div>
@@ -111,7 +114,7 @@ const ApplicantSetup = (() => {
         return;
       }
       profile.screening = savedScreening({screening:{countryCode,authorized:values.get('authorized'),
-        sponsorship:values.get('sponsorship'),relocation:values.get('relocation')}});
+        sponsorship:values.get('sponsorship'),relocation:values.get('relocation'),onsite:values.get('onsite'),over18:values.get('over18')}});
       const savedFile = file;
       const next = resume && {...resume,targetTitles:csvWords($('#setupTargets',v).value)};
       const chosenDefault = next?.id || $('#setupDefault',v)?.value;

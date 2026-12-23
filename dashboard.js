@@ -86,7 +86,7 @@ const tabs = [
   ['questions',ICON.questions,'For you'], ['resumes',ICON.resumes,'Résumés'], ['profile',ICON.profile,'Profile']
 ];
 const menuTabs = [['profile',ICON.profile,'Profile'],['setup',ICON.applications,'Application setup'],['preferences',ICON.preferences,'Job preferences'],
-  ['mail',ICON.mail,'Verification email'], ['device',ICON.database,'Manage device data']];
+  ['autofill',ICON.check,'Autofill button'],['mail',ICON.mail,'Verification email'],['device',ICON.database,'Device data and backup']];
 const initials = p => `${p.firstName?.[0] || ''}${p.lastName?.[0] || ''}`.toUpperCase() || 'Me';
 const fullName = person => ApplicationKit.fields(person).name || person.profile.email || 'My profile';
 const byId = id => S.user?.jobs.find(item=>item.id === id);
@@ -96,6 +96,8 @@ const tabButton = (tab,label,style='') => `<button type="button" data-tab="${tab
 const actions = Object.create(null);
 function closeDrawer() {
   S.drawer = null;
+  S.preview?.controller.abort();
+  S.preview = null;
   $('#drawer').replaceChildren();
   document.body.classList.remove('drawer-open');
   paintProgress();
@@ -118,7 +120,7 @@ async function listPeople() {
 function renderNav() {
   if (!S.user) return;
   const state = DeviceQueue.counts(S.user);
-  const counts = {queue:state.all.length,questions:state.need};
+  const counts = {queue:state.all.length,questions:state.need + (S.user.asked?.length || 0)};
   $('#nav').innerHTML = tabs.map(([id,ic,label]) => `<button data-tab="${id}" ${id === S.tab ? 'class="on" aria-current="page"' : ''}>
     <span class="ic">${ic}</span>${label}${counts[id] ? `<span class="n ${id==='queue' ? 'soft' : ''}">${counts[id]}</span>` : ''}</button>`).join('');
   $('#avatar').textContent = initials(S.user.profile);
@@ -149,7 +151,8 @@ function showPerson(person) {
   Desk.select(person.id);
   S.userId = person.id;
   S.user = person;
-  S.drawer = S.feed = S.feedData = S.filter = null;
+  S.drawer = S.feed = S.feedData = S.filter = S.stage = null;
+  S.appQuery = '';
   S.dismissed = false;
   const prior = store.get(Desk.pref(`tab.${person.id}`));
   const newApplicant = !person.setupDone && !person.profile.firstName && !person.jobs.length && !person.resumes.length;
@@ -248,6 +251,8 @@ function progressView(status, compact=false) {
   const {busy,current,need,processed,total,sent,heading,stopped,offline} = status;
   const label = stopped ? 'Press Resume to continue.' : offline && busy.length ? 'Saved. We’ll resume when you’re back online.' :
     document.hidden && busy.length ? 'Saved. Return to this tab to continue.' : current ? `${current.title} · ${current.company}` : need ? `${need} waiting for your next step` : 'No pending steps';
+  if (compact && !stopped && !busy.length) return `<section class="queue-progress floating card idle" aria-label="Application progress"><div class="row">
+    <strong>${need} ${need === 1 ? 'application' : 'applications'} ready for you</strong><span class="spacer"></span>${tabButton('queue','View')}${button('dismiss','Dismiss','ghost')}</div></section>`;
   return `<section class="queue-progress ${compact?'floating card':''}" aria-label="Application progress">
     <div class="row"><strong>${!stopped && busy.length && !offline && !document.hidden ? '<i class="run-dot"></i>' : ''}${heading}</strong>
       <span class="spacer"></span>${compact ? tabButton('queue','Queue') : ''}

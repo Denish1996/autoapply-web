@@ -63,7 +63,7 @@ async function openDashboard(account, active) {
   let warning = false;
   let restored = 0;
   async function restore() {
-    if (!allowed()) return;
+    if (!allowed() || account.offline) return;
     if (!store.get(Desk.pref('restored-browser'))) {
       try {
         await DeviceData.restoreDevice(account.email,allowed);

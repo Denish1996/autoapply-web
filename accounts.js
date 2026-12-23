@@ -12,6 +12,7 @@ const Account = (() => {
   let locked;
   let working = false;
   let recovering = false;
+  let notice = '';
   const panel = () => $('#signin');
   const active = owner => identity?.id === owner && !working && !recovering;
   function claims(user) {
@@ -27,61 +28,133 @@ const Account = (() => {
       status.classList.toggle('auth-error',error);
     }
   }
+  const siteLink = () => new URL('./',location.href).href;
+  // A confirmation or reset link that failed returns here with the reason in the address.
+  function linkProblem() {
+    const params = new URLSearchParams(`${location.search.slice(1)}&${location.hash.slice(1)}`);
+    if (!params.has('error') && !params.has('error_code')) return '';
+    history.replaceState(null,'',location.pathname);
+    return params.get('error_code') === 'otp_expired'
+      ? 'That email link expired or was already used. Try signing in, or request a new link.'
+      : 'That email link could not be used. Try signing in, or request a new link.';
+  }
+  const pages = {
+    login:{title:'Sign in',lead:'Use your AutoApply email and password.',action:'Sign in'},
+    join:{title:'Create your account',lead:'One account for your profile, résumé and applications.',action:'Create account'},
+    forgot:{title:'Reset your password',lead:'We’ll email you a link. Open it in this browser.',action:'Send reset link'},
+    recover:{title:'Choose a new password',lead:'Use at least 8 characters.',action:'Update password'},
+    confirm:{title:'Check your inbox',lead:'Open the confirmation link in this browser to finish. Look in spam if it isn’t there in a few minutes.',action:'Email me another link'}
+  };
+  function landing(card) {
+    return `<div class="landing"><section class="intro"><div class="auth-brand">${ICON.applications} AutoApply</div>
+      <h2>Find the job.<br>Fill the form once.</h2>
+      <ul><li>${ICON.search}<span><b>Recent postings</b> from employers’ own career sites, by country and keyword.</span></li>
+        <li>${ICON.queue}<span><b>Every application prepared</b> with the right résumé, your answers and a letter for that job.</span></li>
+        <li>${ICON.check}<span><b>One press fills the employer’s form.</b> You review it and submit.</span></li></ul>
+      <p>${ICON.lock} Your résumé and answers stay in your browser.</p></section>${card}</div>`;
+  }
   function show(mode = 'login', email = '', notice = '') {
-    const login = mode === 'login';
-    const reset = mode === 'forgot';
-    const recovery = mode === 'recover';
     panel().hidden = false;
-    const heading = login ? 'Sign in to AutoApply' : reset ? 'Reset your password' : recovery ? 'Choose a new password' : 'AutoApply';
-    panel().innerHTML = `<section class="card auth-card" aria-labelledby="authHeading"><div class="auth-brand">${ICON.applications} AutoApply</div>
-      <h1 id="authHeading">${heading}</h1>
-      ${login ? '<p class="muted">Sign in with your existing account to open your profiles and queue.</p>' : ''}
-      ${reset ? '<p class="muted">Open the reset link on this device and in the same browser.</p>' : ''}
-      ${mode === 'wait' ? '<p class="muted" id="authStatus" role="status"></p>' : `<form id="authForm">
-        ${recovery ? '' : `<label class="f"><span>Email</span><input type="email" id="authEmail" autocomplete="username" value="${esc(email)}" required maxlength="254"></label>`}
-        ${reset ? '' : `<label class="f"><span>${recovery ? 'New password' : 'Password'}</span><input type="password" id="authPassword" autocomplete="${recovery ? 'new-password' : 'current-password'}" ${recovery ? 'minlength="8"' : ''} required></label>`}
-        <button class="btn primary" id="authSubmit">${login ? 'Sign in' : reset ? 'Send reset link' : 'Update password'}</button>
+    if (mode === 'wait') {
+      panel().innerHTML = `<section class="card auth-card waiting"><div class="auth-brand">${ICON.applications} AutoApply</div><p class="muted" id="authStatus" role="status"></p></section>`;
+      return message(notice);
+    }
+    const page = pages[mode];
+    const typed = mode === 'recover' || mode === 'join';
+    const asksPassword = mode === 'login' || typed;
+    const links = {login:[['forgot','Forgot password?'],['join','Create an account']],join:[['login','I already have an account']],
+      forgot:[['login','Back to sign in']],confirm:[['login','Back to sign in']],recover:[]}[mode];
+    panel().innerHTML = landing(`<section class="card auth-card" aria-labelledby="authHeading">
+      <h1 id="authHeading">${page.title}</h1><p class="muted">${page.lead}</p>
+      <form id="authForm">
+        ${mode === 'recover' ? '' : `<label class="f"><span>Email</span><input type="email" id="authEmail" autocomplete="username" value="${esc(email)}" required maxlength="254" ${mode === 'confirm' ? 'readonly' : ''}></label>`}
+        ${asksPassword ? `<label class="f"><span>${mode === 'recover' ? 'New password' : 'Password'}</span><span class="pw"><input type="password" id="authPassword" autocomplete="${typed ? 'new-password' : 'current-password'}" ${typed ? 'minlength="8" maxlength="72"' : ''} required><button type="button" class="eye" id="authShow" aria-label="Show password" aria-pressed="false">${ICON.eye}</button></span>
+          ${typed ? '<small>At least 8 characters</small>' : ''}</label>` : ''}
+        <button class="btn ${mode === 'confirm' ? '' : 'primary'}" id="authSubmit">${page.action}</button>
         <p id="authStatus" role="status" aria-live="polite"></p></form>
-        ${recovery ? '' : `<button type="button" class="auth-link" id="authToggle">${login ? 'Forgot password?' : 'Back to sign in'}</button>`}`}
-    </section>`;
+      <div class="auth-links">${links.map(([to,label])=>`<button type="button" class="auth-link" data-auth="${to}">${label}</button>`).join('')}</div></section>`);
     message(notice);
-    if (mode === 'wait') return;
-    $('#authToggle')?.addEventListener('click',()=>show(login ? 'forgot' : 'login',$('#authEmail').value));
+    panel().querySelectorAll('[data-auth]').forEach(item=>{ item.onclick = () => show(item.dataset.auth,$('#authEmail')?.value || email); });
+    const field = $('#authPassword');
+    if (field) $('#authShow').onclick = event => {
+      const visible = field.type === 'password';
+      field.type = visible ? 'text' : 'password';
+      event.currentTarget.innerHTML = visible ? ICON.eyeOff : ICON.eye;
+      event.currentTarget.setAttribute('aria-pressed',String(visible));
+      event.currentTarget.setAttribute('aria-label',visible ? 'Hide password' : 'Show password');
+    };
     $('#authForm').onsubmit = async event => {
       event.preventDefault();
       const btn = $('#authSubmit');
       const address = $('#authEmail')?.value.trim();
-      const secret = $('#authPassword');
-      const password = secret?.value;
+      const password = field?.value;
       if (!navigator.onLine) return message('Reconnect and try again.',true);
       btn.disabled = true;
-      try {
-        if (login) {
-          message('Signing in…');
-          const {data,error} = await client.auth.signInWithPassword({email:address,password});
-          if (error) {
-            if (error.status === 429) throw new Error('Too many attempts. Wait a moment and try again.');
-            if (error.status >= 500 || !error.status) throw new Error('Sign-in is temporarily unavailable. Try again shortly.');
-            throw new Error('Could not sign in. Check your email and password or use Forgot password.');
-          }
-          localStorage.removeItem(signedOutKey);
-          dispatch('SIGNED_IN',data.session);
-        } else if (reset) {
-          const {error} = await client.auth.resetPasswordForEmail(address,{redirectTo:new URL('./',location.href).href});
-          if (error?.status === 429) throw new Error('Too many reset requests. Wait before trying again.');
-          if (error) throw new Error('Could not send a reset link right now. Try again later.');
-          message('If that email has an account, check its inbox for a reset link.');
-        } else {
-          const {error} = await client.auth.updateUser({password});
-          if (error) throw new Error('Could not update that password. Use a new password or request a new link.');
-          await signOut('Password updated. Sign in with your new password.');
-        }
-      } catch (error) { message(error.message,true); }
+      message('One moment…');
+      try { await run[mode](address,password); }
+      catch (error) { message(error.message,true); }
       finally {
-        if (secret) secret.value = '';
+        if (field) field.value = '';
         btn.disabled = false;
       }
     };
+  }
+  const busy = error => error?.status === 429 ? new Error('Too many requests. Wait a few minutes and try again.') : null;
+  const run = {
+    async login(email, password) {
+      const {data,error} = await client.auth.signInWithPassword({email,password});
+      if (error?.code === 'email_not_confirmed') return show('confirm',email,'Confirm your email before signing in.');
+      if (error) {
+        if (error.status >= 500 || !error.status) throw new Error('Sign-in is temporarily unavailable. Try again shortly.');
+        throw busy(error) || new Error('Could not sign in. Check your email and password or use Forgot password.');
+      }
+      localStorage.removeItem(signedOutKey);
+      dispatch('SIGNED_IN',data.session);
+    },
+    async join(email, password) {
+      const {data,error} = await client.auth.signUp({email,password,options:{emailRedirectTo:siteLink()}});
+      if (error) {
+        if (error.code === 'weak_password') throw new Error('Choose a stronger password.');
+        if (error.code === 'signup_disabled') throw new Error('New accounts are closed right now. Ask your administrator.');
+        if (/already/.test(error.code || '')) throw new Error('That email already has an account. Sign in or reset your password.');
+        throw busy(error) || new Error('Could not create the account right now. Try again later.');
+      }
+      localStorage.removeItem(signedOutKey);
+      if (data.session) return dispatch('SIGNED_IN',data.session);
+      // The service answers the same way for an address that is already registered.
+      show('confirm',email,'If you already have an account with this email, sign in instead.');
+    },
+    async confirm(email) {
+      const {error} = await client.auth.resend({type:'signup',email,options:{emailRedirectTo:siteLink()}});
+      if (error) throw busy(error) || new Error('Could not send another link right now. Try again later.');
+      message('Sent. Use the newest email.');
+    },
+    async forgot(email) {
+      const {error} = await client.auth.resetPasswordForEmail(email,{redirectTo:siteLink()});
+      if (error) throw busy(error) || new Error('Could not send a reset link right now. Try again later.');
+      message('If that email has an account, a reset link is on its way.');
+    },
+    async recover(email, password) {
+      const {error} = await client.auth.updateUser({password});
+      if (error) throw new Error('Could not update that password. Use a new password or request a new link.');
+      await signOut('Password updated. Sign in with your new password.');
+    }
+  };
+  /** Offline, the last confirmed account on this browser can still open its own saved data. */
+  function offlineIdentity() {
+    try {
+      const user = JSON.parse(localStorage.getItem(sessionKey))?.user;
+      if (localStorage.getItem(signedOutKey) || !user || user.id !== localStorage.getItem(Desk.accountKey)) return null;
+      const known = claims(user);
+      return known && {...known,role:'member',offline:true};
+    } catch { return null; }
+  }
+  async function openOffline() {
+    const saved = !identity && !recovering && !working && offlineIdentity();
+    if (!saved) return false;
+    identity = saved;
+    await ready(saved, () => active(saved.id));
+    return true;
   }
   function deactivate(clear) {
     identity = null;
@@ -114,24 +187,25 @@ const Account = (() => {
       if (!recovering) show('login');
       return;
     }
+    // Losing the connection is not signing out. The account is checked again on return.
+    if (!navigator.onLine && event !== 'SIGNED_OUT' && !recovering) {
+      if (!identity && !await openOffline()) show('login','','Reconnect to sign in. Your queue is saved.');
+      return;
+    }
     if (!session) {
-      const hadIdentity = !!identity;
-      if (hadIdentity) deactivate(event === 'SIGNED_OUT');
-      if (!recovering) show('login','',navigator.onLine ? '' : 'Reconnect to sign in. Your queue is saved.');
+      if (identity) deactivate(event === 'SIGNED_OUT');
+      if (!recovering) show('login','',notice);
+      notice = '';
       return;
     }
     if (recovering && event !== 'PASSWORD_RECOVERY') return;
-    if (!navigator.onLine) {
-      if (!identity) show('login','','Reconnect to sign in. Your queue is saved.');
-      return;
-    }
     const {data,error} = await client.auth.getUser(session.access_token);
     if (current !== version || working) return;
     const account = claims(data?.user);
     if (error || !account) {
       if (!error || [401,403].includes(error.status)) {
         await signOut('Sign in with a confirmed AutoApply account.');
-      } else if (!identity) {
+      } else if (!identity && !await openOffline()) {
         show('login','','Could not reach sign-in. Please try again.');
       }
       return;
@@ -160,14 +234,16 @@ const Account = (() => {
   async function start(onReady, onLock) {
     ready = onReady;
     locked = onLock;
-    show('wait','','Checking sign-in…');
+    notice = linkProblem();
+    if (!navigator.onLine) await openOffline();
+    else show('wait','','Checking sign-in…');
     let config;
     try {
       const response = await fetch('./config.json',{credentials:'omit',signal:AbortSignal.timeout(12000)});
       config = (await response.json()).supabase;
       if (config?.url !== project || !config.anonKey) throw new Error('Invalid sign-in configuration.');
     } catch {
-      return show('wait','','Reconnect and reload AutoApply to sign in. Your device data is unchanged.');
+      return identity || show('wait','','Reconnect and reload AutoApply to sign in. Your device data is unchanged.');
     }
     client = supabase.createClient(config.url,config.anonKey,{
       auth:{flowType:'pkce',storageKey:sessionKey,detectSessionInUrl:true},
@@ -176,7 +252,7 @@ const Account = (() => {
     });
     client.auth.onAuthStateChange(dispatch);
     window.addEventListener('online',async () => {
-      if (identity || recovering || working) return;
+      if (identity && !identity.offline || recovering || working) return;
       const {data} = await client.auth.getSession();
       dispatch('INITIAL_SESSION',data.session);
     });

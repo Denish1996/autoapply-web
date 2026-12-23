@@ -48,6 +48,19 @@ const CareerIndex = (() => {
     }
     return current;
   }
+  // One batch is often thin for a specific title. Read on until there is a page of
+  // results, within a small limit, and never on a metered phone connection.
+  const enough = 60;
+  // Browsers that hide the connection type get a smaller limit on phones.
+  const firstReads = matchMedia('(pointer:coarse)').matches ? 2 : 4;
+  function keepGoing(session, valid) {
+    const metered = navigator.connection?.saveData || navigator.connection?.type === 'cellular';
+    if (metered || !valid() || !session.more || session.failed || session.limited || session.page >= firstReads) return;
+    if (listed(session,JobSearch.compile(session.filter.query)).length < enough) {
+      start(session);
+      session.notify();
+    }
+  }
   function start(session) {
     if (session.busy || session.checking || state !== session) return;
     const seq = ++serial;
@@ -64,7 +77,7 @@ const CareerIndex = (() => {
       session.notify();
     };
     try {
-      worker ||= new Worker('./career-index-v1.js?kit=1');
+      worker ||= new Worker('./career-index-v1.js?v=5');
       timer = setTimeout(fail,30000);
       worker.onerror = fail;
       worker.onmessage = async event => {
@@ -87,6 +100,7 @@ const CareerIndex = (() => {
           session.checking = false;
           session.notify();
         }
+        keepGoing(session,valid);
       };
       worker.postMessage({seq,filter:session.filter,page:session.page,visited:session.visited});
     } catch { queueMicrotask(fail); }

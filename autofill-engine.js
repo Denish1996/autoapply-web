@@ -1,0 +1,499 @@
+// The AutoApply button. This function is copied into a bookmark and runs on the
+// employer's page only when the applicant presses it. It holds no personal data,
+// evaluates no remote code, never presses Submit and never touches passwords,
+// CAPTCHAs or consent boxes. Labels go to bridge.html; answers come back once.
+function AutoApplyEngine(bridge) {
+  const VERSION = 1;
+  if (window.__autoApplyButton) return window.__autoApplyButton();
+  const home = new URL(bridge).origin;
+  const doc = document;
+  const wait = ms => new Promise(done => setTimeout(done,ms));
+  const tidy = value => String(value || '').replace(/[\u200b\u00a0]/g,' ').replace(/\s+/g,' ').trim();
+  const plain = value => tidy(value).toLowerCase().replace(/[’‘]/g,"'").replace(/[^\p{L}\p{N}+' ]+/gu,' ').replace(/\s+/g,' ').trim();
+  const CONTROL = 'input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=image]):not([type=reset]),select,textarea,button[aria-haspopup=listbox]';
+  const IGNORED = /^(?:script|style|noscript|template|select|option|textarea|button|input|svg|iframe)$/i;
+  const thanks = /\b(?:thank you for (?:applying|your (?:application|interest|submission))|thanks for applying|application (?:has been |was |is )?(?:successfully )?(?:submitted|received|sent)|(?:we(?:'ve| have)|successfully) (?:received|submitted) your application)\b/i;
+  const formHosts = /(?:greenhouse\.io|lever\.co|ashbyhq\.com|workable\.com|smartrecruiters\.com|icims\.com|jobvite\.com|bamboohr\.com|myworkdayjobs\.com|recruitee\.com|teamtailor\.com)$/;
+
+  // ---- reading the form ----
+  const up = node => node.parentElement || node.getRootNode()?.host || null;
+  const exists = node => node.checkVisibility ? node.checkVisibility() : node.getClientRects().length > 0;
+  function visible(el) {
+    if (el.closest('[aria-hidden=true],[inert]')) return false;
+    const target = el.getAttribute('role') === 'combobox' && el.parentElement ? el.parentElement : el;
+    const box = target.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    return box.width > 3 && box.height > 3 && box.right + scrollX > 0 && box.bottom + scrollY > 0 &&
+      style.visibility !== 'hidden' && style.display !== 'none' && (Number(style.opacity) > .05 || target !== el);
+  }
+  function words(node, skip) {
+    let out = '';
+    const walk = item => {
+      if (out.length > 700) return;
+      if (item.nodeType === 3) {
+        out += ` ${item.data}`;
+        return;
+      }
+      if (item.nodeType !== 1 || IGNORED.test(item.nodeName) || skip?.has(item)) return;
+      if (/^(?:listbox|option|alert|tooltip|menu)$/.test(item.getAttribute('role') || '') || !exists(item)) return;
+      for (const child of item.childNodes) walk(child);
+    };
+    for (const child of node?.childNodes || []) walk(child);
+    return tidy(out);
+  }
+  const byIds = (el,name) => tidy((el.getAttribute(name) || '').split(/\s+/).filter(Boolean)
+    .map(id => words(el.getRootNode().getElementById?.(id) || doc.getElementById(id))).join(' '));
+  function around(start, own, skip) {
+    let node = start;
+    for (let step = 0; node && step < 8; step++) {
+      if (node === doc.body || node.nodeName === 'FORM') return '';
+      const others = [...(node.querySelectorAll?.(CONTROL) || [])].some(el => !own.has(el) && el.type !== 'file' && visible(el));
+      if (others) return '';
+      const text = words(node,skip);
+      if (text.length > 1) return text;
+      node = up(node);
+    }
+    return '';
+  }
+  const ownLabel = el => tidy([...(el.labels || [])].map(label => words(label)).join(' ')) || byIds(el,'aria-labelledby') || tidy(el.getAttribute('aria-label'));
+  function labelOf(el) {
+    return ownLabel(el) || around(up(el),new Set([el])) || tidy(el.placeholder) || tidy((el.name || el.id || '').replace(/[\[\]_.-]+/g,' '));
+  }
+  function groupLabel(items, optionNodes) {
+    const own = new Set(items);
+    const skip = new Set(optionNodes);
+    let node = items[0];
+    while (node && !items.every(item => node.contains(item))) node = up(node);
+    const set = items[0].closest('fieldset,[role=radiogroup],[role=group]');
+    if (set && items.every(item => set.contains(item))) {
+      const named = byIds(set,'aria-labelledby') || tidy(set.getAttribute('aria-label')) || words(set.querySelector('legend'));
+      if (named) return named;
+    }
+    return around(node,own,skip);
+  }
+  const describe = el => ({
+    placeholder:tidy(el.placeholder).slice(0,200), autocomplete:tidy(el.getAttribute('autocomplete')).slice(0,80),
+    max:el.maxLength > 0 ? el.maxLength : 0
+  });
+  const marked = node => /(?:^|[\s_-])required(?:$|[\s_-])/i.test(node?.getAttribute?.('class') || '');
+  const needed = (el,label) => !!el.required || el.getAttribute('aria-required') === 'true' || /[*✱]|\(required\)/i.test(label) || [...(el.labels || [])].some(marked);
+  function scan() {
+    const roots = [doc];
+    for (let i = 0; i < roots.length && roots.length < 80; i++) {
+      for (const el of roots[i].querySelectorAll('*')) if (el.shadowRoot && el !== panel?.host) roots.push(el.shadowRoot);
+    }
+    const all = selector => roots.flatMap(root => [...root.querySelectorAll(selector)]);
+    const found = [];
+    const used = new Set();
+    const add = entry => {
+      entry.label = tidy(entry.label).slice(0,600);
+      if (!entry.label || /\b(?:honeypot|leave (?:this )?(?:field )?(?:blank|empty))\b/i.test(entry.label)) return;
+      found.push(entry);
+    };
+    // Yes / No pairs drawn as buttons.
+    for (const button of all('button')) {
+      if (used.has(button) || !/^(?:yes|no)$/i.test(tidy(button.textContent)) || !visible(button)) continue;
+      const pair = [...button.parentElement.children].filter(el => el.nodeName === 'BUTTON' && /^(?:yes|no)$/i.test(tidy(el.textContent)));
+      if (pair.length !== 2) continue;
+      const parts = [...button.parentElement.querySelectorAll(CONTROL)];
+      [...pair,...parts].forEach(el => used.add(el));
+      const label = around(button.parentElement,new Set([...pair,...parts]));
+      add({kind:'buttons',el:pair[0],items:pair,label,required:needed(pair[0],label),
+        options:pair.map(el => tidy(el.textContent)),
+        done:pair.some(el => /true/.test(`${el.getAttribute('aria-pressed')}${el.getAttribute('aria-checked')}`) || /active|selected/i.test(el.className))});
+    }
+    // Radio buttons and checkbox lists.
+    const groups = new Map();
+    for (const el of all('input[type=radio],input[type=checkbox],[role=radio]')) {
+      if (used.has(el) || el.disabled) continue;
+      const box = el.closest('[role=radiogroup],fieldset') || el.form || el.getRootNode();
+      const type = el.type === 'checkbox' ? 'checkbox' : 'radio';
+      if (!groups.has(box)) groups.set(box,new Map());
+      const key = `${type}:${el.name || (type === 'radio' ? '' : el.id)}`;
+      const set = groups.get(box);
+      if (!set.has(key)) set.set(key,[]);
+      set.get(key).push(el);
+    }
+    for (const set of groups.values()) for (const items of set.values()) {
+      items.forEach(el => used.add(el));
+      if (items.length < 2) continue;
+      const holders = items.map(el => el.labels?.[0] || (el.nodeName === 'INPUT' ? el.parentElement : el));
+      if (!holders.some(el => el.getClientRects().length)) continue;
+      const label = groupLabel(items,holders);
+      add({kind:items[0].type === 'checkbox' ? 'list' : 'radio',el:items[0],items,label,
+        required:items.some(el => needed(el,'')) || needed(items[0].closest('fieldset,[role=radiogroup]') || items[0],label) || [...(items[0].closest('fieldset,[role=radiogroup]')?.querySelectorAll('label,legend') || [])].some(marked),
+        options:items.map((el,i) => words(holders[i]) || tidy(el.getAttribute('aria-label')) || tidy(el.value)),
+        done:items.some(el => el.checked || el.getAttribute('aria-checked') === 'true')});
+    }
+    for (const el of all(CONTROL)) {
+      if (used.has(el) || el.disabled || el.readOnly && el.getAttribute('role') !== 'combobox') continue;
+      const type = (el.type || '').toLowerCase();
+      if (el.type === 'file') {
+        const group = up(el)?.closest('[role=group],fieldset,[aria-labelledby]');
+        const hint = [el.id,el.name,group && byIds(group,'aria-labelledby'),around(up(el),new Set([el]))].filter(Boolean).join(' ');
+        const label = ownLabel(el) || tidy(hint) || 'File';
+        add({kind:'file',type,el,label,hint:tidy(hint).slice(0,300),accept:el.accept || '',done:el.files.length > 0,required:needed(el,label + hint)});
+        continue;
+      }
+      if (/^(?:password|checkbox|radio|color|range)$/.test(type) || /captcha/i.test(`${el.id} ${el.name}`) ||
+          /^cc-|one-time-code/.test(el.getAttribute('autocomplete') || '') || !visible(el)) continue;
+      const label = labelOf(el);
+      const base = {el,label,...describe(el),hint:tidy(`${el.name || ''} ${el.id || ''}`).slice(0,120),required:needed(el,label)};
+      if (el.nodeName === 'SELECT') {
+        const options = [...el.options].filter(o => o.value !== '' && !o.disabled).map(o => tidy(o.textContent));
+        const chosen = el.selectedOptions[0];
+        add({...base,kind:'select',options,done:!!chosen && chosen.value !== '' && !/^(?:select|choose|please|-+)/i.test(tidy(chosen.textContent))});
+      } else if (el.nodeName === 'BUTTON') {
+        const value = tidy(el.textContent);
+        add({...base,kind:'pick',label:ownLabel(el).replace(value,'') || around(up(el),new Set([el])),done:!!value && !/^(?:select|choose|please)/i.test(value)});
+      } else if (el.getAttribute('role') === 'combobox' || el.getAttribute('aria-autocomplete') === 'list' || el.matches('.location-input')) {
+        const shell = el.closest('[class*="control"]') || el.parentElement;
+        const shown = shell?.querySelector('[class*="single-value"],[class*="singleValue"],[class*="multi-value"],[class*="multiValue"]');
+        add({...base,kind:'combo',done:!!shown || !!tidy(el.value)});
+      } else {
+        const value = tidy(el.value);
+        add({...base,kind:el.nodeName === 'TEXTAREA' ? 'textarea' : 'text',type,done:!!value && !/^\+\d{0,3}$/.test(value)});
+      }
+    }
+    return found.slice(0,150);
+  }
+
+  // ---- filling ----
+  const fire = (el,name) => el.dispatchEvent(new Event(name,{bubbles:true,composed:true}));
+  function write(el,value) {
+    const kind = el.nodeName === 'TEXTAREA' ? HTMLTextAreaElement : HTMLInputElement;
+    Object.getOwnPropertyDescriptor(kind.prototype,'value').set.call(el,value);
+    el.dispatchEvent(new InputEvent('input',{bubbles:true,composed:true,inputType:'insertText',data:value}));
+    fire(el,'change');
+  }
+  function press(el) {
+    for (const name of ['pointerdown','mousedown','pointerup','mouseup','click']) {
+      const Kind = name.startsWith('pointer') && window.PointerEvent ? PointerEvent : MouseEvent;
+      el.dispatchEvent(new Kind(name,{bubbles:true,cancelable:true,composed:true,view:window,button:0}));
+    }
+  }
+  function match(options, wants) {
+    const list = options.map(plain);
+    // A partial match counts only when one option fits and does not say the opposite.
+    const only = test => {
+      const hits = list.flatMap((text,i) => text && test(text) ? [i] : []);
+      return hits.length === 1 && !/\b(?:not|other than|except|excluding|without)\b/.test(list[hits[0]]) ? hits[0] : -1;
+    };
+    const yesNo = first => {
+      const hits = list.flatMap((text,i) => text.split(' ')[0] === first ? [i] : []);
+      return hits.length === 1 ? hits[0] : -1;
+    };
+    for (const wanted of wants.map(plain).filter(Boolean)) {
+      const exact = list.indexOf(wanted);
+      if (exact >= 0) return exact;
+      if (/^(?:yes|no)$/.test(wanted)) {
+        const first = yesNo(wanted);
+        if (first >= 0) return first;
+        continue;
+      }
+      const start = only(text => text.startsWith(`${wanted} `));
+      if (start >= 0) return start;
+      const inside = wanted.length > 3 ? only(text => ` ${text} `.includes(` ${wanted} `)) : -1;
+      if (inside >= 0) return inside;
+    }
+    return -1;
+  }
+  function openOptions(el) {
+    const id = el.getAttribute('aria-controls') || el.getAttribute('aria-owns');
+    const list = id && (el.getRootNode().getElementById?.(id) || doc.getElementById(id));
+    const scope = list || doc;
+    // Lever's location list has no roles, only class names.
+    const places = el.matches('.location-input') && el.parentElement.querySelectorAll('.dropdown-location');
+    return [...(places || scope.querySelectorAll('[role=option]'))].filter(option => option.getClientRects().length && option.getAttribute('aria-disabled') !== 'true');
+  }
+  async function until(test, ms) {
+    const end = Date.now() + ms;
+    while (Date.now() < end && !stopped) {
+      const value = test();
+      if (value) return value;
+      await wait(90);
+    }
+    return null;
+  }
+  async function choose(entry, wants) {
+    const el = entry.el;
+    const find = () => {
+      const options = openOptions(el);
+      return options[match(options.map(option => option.textContent),wants)];
+    };
+    el.scrollIntoView({block:'center'});
+    el.focus();
+    press(entry.kind === 'combo' ? el.closest('[class*="control"]') || el : el);
+    let hit = await until(find,700);
+    if (!hit && entry.kind === 'combo') {
+      for (const wanted of wants.slice(0,3)) {
+        if (stopped) break;
+        write(el,wanted);
+        // Some lists look things up on key release rather than on input.
+        for (const name of ['keydown','keyup']) el.dispatchEvent(new KeyboardEvent(name,{key:wanted.slice(-1),bubbles:true,composed:true}));
+        hit = await until(find,2800);
+        if (hit) break;
+      }
+    }
+    if (hit && !stopped) {
+      press(hit);
+      await wait(160);
+      return true;
+    }
+    if (entry.kind === 'combo') write(el,'');
+    el.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,composed:true}));
+    el.blur();
+    return false;
+  }
+  function attach(entry, file) {
+    const extension = `.${file.name.split('.').pop().toLowerCase()}`;
+    const accept = entry.accept.toLowerCase();
+    if (accept && !accept.includes('*/*') && !accept.includes(extension.slice(1)) && !(file.type && accept.includes(file.type))) return false;
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([file.bytes],file.name,{type:file.type}));
+    entry.el.files = transfer.files;
+    fire(entry.el,'input');
+    fire(entry.el,'change');
+    return true;
+  }
+  async function fill(entry, answer) {
+    if (entry.kind === 'combo' || entry.kind === 'pick') return choose(entry,answer.wants);
+    if (entry.options) {
+      const at = match(entry.options,answer.wants);
+      if (at < 0) return false;
+      if (entry.kind === 'select') {
+        const option = [...entry.el.options].filter(o => o.value !== '' && !o.disabled)[at];
+        Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(entry.el,option.value);
+        fire(entry.el,'input');
+        fire(entry.el,'change');
+      } else entry.items[at].click();
+      return true;
+    }
+    entry.el.focus({preventScroll:true});
+    write(entry.el,answer.value);
+    entry.el.blur();
+    return !!tidy(entry.el.value);
+  }
+
+  // ---- talking to AutoApply ----
+  function ask(message) {
+    return new Promise((resolve,reject) => {
+      const popup = window.open(bridge,'autoapply_bridge','popup,width=440,height=600');
+      if (!popup) return reject(new Error('popup'));
+      let ready = false;
+      const started = Date.now();
+      const timer = setInterval(() => {
+        const age = Date.now() - started;
+        if (!ready && age > 9000 || popup.closed && age > (ready ? 600 : 3000)) {
+          clearInterval(timer);
+          setTimeout(() => reject(new Error(ready ? 'closed' : 'blocked')),400);
+        }
+      },300);
+      window.addEventListener('message',function receive(event) {
+        if (event.origin !== home || event.source !== popup && !popup.closed || event.data?.autoapply !== 1) return;
+        if (event.data.type === 'ready') {
+          ready = true;
+          popup.postMessage({autoapply:1,v:VERSION,...message},home);
+        } else {
+          clearInterval(timer);
+          window.removeEventListener('message',receive);
+          resolve(event.data);
+        }
+      });
+    });
+  }
+  function page() {
+    const meta = name => tidy(doc.querySelector(`meta[property="${name}"]`)?.content);
+    return {url:location.href.split('#')[0].slice(0,2048),title:(tidy(doc.querySelector('h1')?.innerText) || meta('og:title') || tidy(doc.title)).slice(0,180),
+      company:meta('og:site_name').slice(0,120)};
+  }
+
+  // ---- the panel ----
+  let panel;
+  let stopped = false;
+  let running = false;
+  let notes = new Map();
+  let seen = '';
+  function node(tag, attributes = {}, ...children) {
+    const el = doc.createElement(tag);
+    for (const [name,value] of Object.entries(attributes)) {
+      if (typeof value === 'function') el.addEventListener(name,value);
+      else if (value !== false && value != null) el.setAttribute(name,value);
+    }
+    el.append(...children.filter(child => child != null));
+    return el;
+  }
+  function build() {
+    const host = node('div');
+    host.style.cssText = 'all:initial;position:fixed;z-index:2147483647;right:12px;width:min(340px,calc(100vw - 24px));' + (innerWidth < 560 ? 'bottom:12px' : 'top:12px');
+    const shadow = host.attachShadow({mode:'closed'});
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(`
+      :host{color-scheme:light}*{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+      section{background:#fff;color:#1c1b19;border:1px solid #d9dbe3;border-radius:14px;box-shadow:0 12px 40px rgba(16,24,56,.22);padding:14px 16px;font-size:14px;line-height:1.45;max-height:min(560px,calc(100vh - 24px));overflow:auto}
+      @media(max-width:560px){section{max-height:48vh}ul{max-height:22vh}}
+      section.small{padding:8px 12px}.small header{margin:0}.small div{display:none}header span{flex:1}
+      header{display:flex;align-items:center;justify-content:space-between;color:#24459c;font-weight:700;margin-bottom:6px}
+      p{margin:4px 0 10px}small{color:#5c5a55}ul{list-style:none;margin:6px 0 12px;padding:0;max-height:220px;overflow:auto;border-top:1px solid #ebeae6}
+      li button{width:100%;text-align:left;background:none;border:0;border-bottom:1px solid #ebeae6;padding:8px 2px;font-size:13px;color:#1c1b19;cursor:pointer}li button:hover{color:#24459c}
+      .row{display:flex;gap:8px;flex-wrap:wrap}.b{border:1px solid #cfd2dc;background:#fff;color:#1c1b19;border-radius:9px;padding:8px 12px;font-size:13.5px;font-weight:550;cursor:pointer;text-decoration:none}
+      .b.p{background:#24459c;border-color:#24459c;color:#fff}.x{border:0;background:none;font-size:20px;line-height:1;cursor:pointer;color:#5c5a55;padding:2px 4px}
+      .bar{height:6px;border-radius:9px;background:#e8ebf5;overflow:hidden;margin:6px 0 12px}.bar i{display:block;height:100%;background:#24459c;transition:width .2s}
+      button:focus-visible,a:focus-visible{outline:2px solid #24459c;outline-offset:2px}
+    `);
+    shadow.adoptedStyleSheets = [sheet];
+    const body = node('div',{role:'status','aria-live':'polite'});
+    const fold = node('button',{class:'x','aria-label':'Minimise AutoApply','aria-expanded':'true',click:() => size(!box.classList.contains('small'))},'–');
+    const box = node('section',{role:'dialog','aria-label':'AutoApply'},
+      node('header',{},node('span',{},'AutoApply'),fold,node('button',{class:'x','aria-label':'Close AutoApply',click:close},'×')),body);
+    // Folding uncovers whatever the employer's page has underneath.
+    const size = small => {
+      box.classList.toggle('small',small);
+      fold.textContent = small ? '+' : '–';
+      fold.setAttribute('aria-label',small ? 'Expand AutoApply' : 'Minimise AutoApply');
+      fold.setAttribute('aria-expanded',String(!small));
+    };
+    shadow.append(box);
+    doc.documentElement.append(host);
+    panel = {host,body,size};
+  }
+  const show = (...children) => {
+    if (!panel) build();
+    panel.size(false);
+    panel.body.replaceChildren(...children.filter(Boolean));
+  };
+  const button = (text,action,main) => node('button',{class:main ? 'b p' : 'b',click:action},text);
+  const row = (...children) => node('div',{class:'row'},...children);
+  function close() {
+    stopped = true;
+    clearInterval(watcher);
+    panel?.host.remove();
+    panel = null;
+    delete window.__autoApplyButton;
+  }
+  function reveal(entry) {
+    const target = entry.items ? entry.el.parentElement : entry.kind === 'combo' ? entry.el.closest('[class*="control"]') || entry.el : entry.el;
+    const area = exists(target) && target.getBoundingClientRect().width > 3 ? target : up(target);
+    area.scrollIntoView({block:'center',behavior:'smooth'});
+    const old = area.style.outline;
+    area.style.outline = '3px solid #5d7ce0';
+    setTimeout(() => { area.style.outline = old; },2200);
+    entry.el.focus({preventScroll:true});
+  }
+  const signature = list => list.map(entry => `${entry.kind}${entry.label}`).join('|');
+  function report(filled, reply, note) {
+    const now = scan();
+    seen = signature(now);
+    const open = now.filter(entry => !entry.done && !(entry.kind === 'file' && notes.get(entry.label) === 'done'));
+    const must = open.filter(entry => entry.required);
+    const rest = open.length - must.length;
+    const password = [...doc.querySelectorAll('input[type=password]')].some(visible);
+    show(node('p',{},node('strong',{},`Filled ${filled} ${filled === 1 ? 'field' : 'fields'}${reply?.person ? ` as ${reply.person}` : ''}.`),
+      ` ${must.length ? `${must.length} required ${must.length === 1 ? 'field needs' : 'fields need'} you:` : 'Check the form, then press the employer’s submit button yourself.'}`),
+      must.length ? node('ul',{},...must.map(entry => node('li',{},node('button',{click:() => reveal(entry)},entry.label.length > 120 ? `${entry.label.slice(0,117).replace(/\s+\S*$/,'')}…` : entry.label,
+        notes.get(entry.label) === 'yours' ? node('small',{},' · only you should answer this') : '')))) : null,
+      rest ? node('p',{},node('small',{},`${rest} optional ${rest === 1 ? 'field is' : 'fields are'} blank.`)) : null,
+      password ? node('p',{},node('small',{},'This page asks for a password. AutoApply never fills those; let your browser save one.')) : null,
+      note ? node('p',{},node('small',{},note)) : null,
+      reply?.update ? node('p',{},node('small',{},'A newer button is available in AutoApply under Autofill button.')) : null,
+      row(button('Fill again',run),button('I submitted it',submitted,!must.length)));
+  }
+  const problem = error => ({
+    popup:'Your browser blocked the AutoApply window. Press Continue to open it.',
+    blocked:'This site blocks the connection to AutoApply. Copy your details from the job in AutoApply instead.',
+    closed:'The AutoApply window closed before your details arrived.'
+  }[error.message] || 'AutoApply could not read this page. Copy your details from the job in AutoApply instead.');
+  async function run() {
+    if (running) return;
+    running = true;
+    stopped = false;
+    try {
+      const entries = scan();
+      const empty = entries.filter(entry => !entry.done);
+      if (!entries.length || !empty.length) {
+        const frame = [...doc.querySelectorAll('iframe')].find(item => {
+          try { return formHosts.test(new URL(item.src).hostname) && exists(item); }
+          catch { return false; }
+        });
+        if (frame) return show(node('p',{},'The form on this page belongs to ',node('strong',{},new URL(frame.src).hostname),'. Open it directly, then press the AutoApply button again.'),
+          row(node('a',{class:'b p',href:frame.src},'Open the form')));
+        if (!entries.length && thanks.test(doc.body.innerText.slice(0,20000))) return finished();
+        return show(node('p',{},entries.length ? 'Every field on this page already has an answer.' : 'No form fields here yet. Open the application form, then press the AutoApply button again.'),
+          row(button('Check again',run),button('I submitted it',submitted)));
+      }
+      show(node('p',{},'Getting your details from AutoApply…'));
+      const reply = await ask({type:'form',page:page(),fields:empty.map(entry => ({kind:entry.kind === 'pick' ? 'combo' : entry.kind,type:entry.type || '',
+        label:entry.label,hint:entry.hint || '',placeholder:entry.placeholder || '',autocomplete:entry.autocomplete || '',max:entry.max || 0,
+        accept:entry.accept || '',required:!!entry.required,options:(entry.options || []).slice(0,60).map(text => text.slice(0,160))}))});
+      if (reply.type !== 'answers') return show(node('p',{},reply.note || 'Nothing was filled.'),row(button('Try again',run,true)));
+      await until(() => doc.hasFocus(),1200);
+      notes = new Map((reply.left || []).map(item => [empty[item.i]?.label,item.why]));
+      const files = reply.files || [];
+      const answers = reply.fills || [];
+      const total = files.length + answers.length;
+      let handled = 0;
+      let filled = 0;
+      const step = () => show(node('p',{},`Filling in ${reply.person || 'your details'}…`),
+        node('div',{class:'bar'},Object.assign(node('i'),{style:`width:${total ? Math.round(handled / total * 100) : 100}%`})),
+        row(button('Stop',() => { stopped = true; })));
+      step();
+      for (const file of files) {
+        if (stopped) break;
+        const entry = empty[file.i];
+        try {
+          if (entry && attach(entry,file)) {
+            filled++;
+            notes.set(entry.label,'done');
+          }
+        } catch { /* Listed as unfilled below. */ }
+        handled++;
+        step();
+        await wait(file.kind === 'resume' ? 1600 : 300);
+      }
+      for (const answer of answers) {
+        if (stopped) break;
+        const old = empty[answer.i];
+        handled++;
+        if (!old) continue;
+        // Some forms redraw after the résumé is read. Never overwrite what is there now.
+        const entry = scan().find(item => item.el === old.el || !old.el.isConnected && item.kind === old.kind && item.label === old.label);
+        if (!entry || entry.done) continue;
+        try { if (await fill(entry,answer)) filled++; }
+        catch { /* Listed as unfilled below. */ }
+        step();
+        await wait(40);
+      }
+      const halted = stopped;
+      stopped = false;
+      report(filled,reply,halted ? 'Stopped. Nothing else was filled.' : '');
+    } catch (error) {
+      if (panel) show(node('p',{},problem(error)),row(button(error.message === 'popup' ? 'Continue' : 'Try again',run,true)));
+    } finally { running = false; }
+  }
+  function finished() {
+    show(node('p',{},node('strong',{},'This looks submitted. '),'Save it to your AutoApply tracker?'),
+      row(button('Save as applied',submitted,true),button('Not yet',() => report(0))));
+  }
+  async function submitted() {
+    show(node('p',{},'Saving in AutoApply…'));
+    try {
+      const reply = await ask({type:'submitted',page:page()});
+      show(node('p',{},reply.note || 'Saved.'),row(button('Close',close,true)));
+    } catch (error) {
+      show(node('p',{},problem(error)),row(button(error.message === 'popup' ? 'Continue' : 'Try again',submitted,true)));
+    }
+  }
+  const watcher = setInterval(() => {
+    if (running || !panel || doc.hidden || !seen) return;
+    const now = scan();
+    if (!now.length && thanks.test(doc.body.innerText.slice(0,20000))) {
+      seen = '';
+      finished();
+    } else if (now.length && signature(now) !== seen && now.filter(entry => !entry.done).length > 1 && !now.some(entry => seen.includes(entry.label))) {
+      seen = signature(now);
+      show(node('p',{},'A new step is open.'),row(button('Fill this step',run,true)));
+    }
+  },1500);
+  window.__autoApplyButton = run;
+  run();
+}
