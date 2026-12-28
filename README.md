@@ -27,7 +27,7 @@
 - The job is marked as sending before the button is pressed, so an unclear result is never sent twice. It counts as applied only after the employer’s confirmation page.
 - Missing answers are asked in **Queue**, then the application continues. Security checks are left to the applicant: the tab waits and carries on afterwards.
 - `extension/engine.js` is a copy of `autofill-engine.js`. A test keeps them equal.
-- To try it before it is in a store: `chrome://extensions`, Developer mode, **Load unpacked**, choose `extension/`. After publishing, put the store address in `listing` in `extension-link.js`. The **Browser extension** page then appears for everyone.
+- To use it before it is in a store: [download it](https://denish1996.github.io/autoapply-web/downloads/autoapply-extension.zip), unzip it, open `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick the unzipped folder. The same zip goes to the Chrome Web Store. It holds the contents of `extension/`; make it again when they change. A test compares the two. After publishing, put the store address in `listing` in `extension-link.js`. The **Browser extension** page then appears for everyone.
 
 ## What stays with the applicant
 

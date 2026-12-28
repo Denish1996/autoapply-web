@@ -1,6 +1,6 @@
 // Cache only this release's public shell for reopening offline. Never cache
 // profiles, tokens, queries, third-party responses or submissions. No work here.
-const cacheName = 'autoapply-ui-v8-1';
+const cacheName = 'autoapply-ui-v8-2';
 const shell = [
   "./index.html",
   "./bridge.html",
@@ -44,7 +44,7 @@ const shell = [
   "./start.js?v=8",
   "./bridge.js?v=8",
   "./extension-link.js?v=8",
-  "./extension-page.js?v=8",
+  "./extension-page.js?v=9",
   "./practice.js?v=8",
   "./career-index-v1.js?v=8",
   "./vendor/column-reader-v1.js",

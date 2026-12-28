@@ -30,5 +30,7 @@ VIEWS.extension = v => {
         <li>The daily limit and Stop apply here too.</li></ul>
       <p class="muted"><a href="./extension-privacy.html" target="_blank" rel="noopener">What the extension can see</a></p></section>
     ${admin && !Extension.listing ? `<section class="card setup-card"><div class="setup-step">Only admins see this</div><h2>Not in the Chrome Web Store yet</h2>
-      <p class="muted">Family and friends see this page once the store address is set in <code>extension-link.js</code>, or once the extension is installed in their browser.</p></section>` : ''}`;
+      <p class="muted">Family and friends see this page once the store address is set in <code>extension-link.js</code>, or once the extension is installed in their browser.</p>
+      <p class="muted">To use it yourself now, unzip the download, open <code>chrome://extensions</code>, turn on Developer mode, choose <strong>Load unpacked</strong> and pick the unzipped folder. For the store, upload the zip as it is.</p>
+      <div class="row"><a class="btn" href="./downloads/autoapply-extension.zip" download="autoapply-extension-1.1.0.zip">Download version 1.1.0</a></div></section>` : ''}`;
 };

@@ -1,6 +1,7 @@
 // The browser extension and the part of the site that answers it. Synthetic people, employers and emails only.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 
@@ -40,6 +41,18 @@ test('the extension ships the same form engine as the site and only files that e
     assert(!/\beval\(|new Function\(|import\(|createElement\(['"]script/.test(load(`extension/${name}`)), name);
   }
   assert(!manifest.host_permissions.some(origin => /^\*|<all_urls>|https:\/\/\*\/|mail\.google/.test(origin)));
+});
+
+test('the download holds exactly the extension in this repository', async () => {
+  const JSZip = createRequire(import.meta.url)('../vendor/jszip.min.js');
+  const folder = new URL('../extension/', import.meta.url);
+  const zip = await JSZip.loadAsync(readFileSync(new URL('../downloads/autoapply-extension.zip', import.meta.url)));
+  const files = readdirSync(folder, { recursive: true }).map(name => name.replaceAll('\\', '/')).filter(name => /\.\w+$/.test(name)).sort();
+  assert.deepEqual(Object.values(zip.files).filter(entry => !entry.dir).map(entry => entry.name).sort(), files);
+  // A checkout on Windows may have other line endings.
+  const text = data => data.toString('latin1').replaceAll('\r\n', '\n');
+  for (const name of files) assert(text(await zip.file(name).async('nodebuffer')) === text(readFileSync(new URL(name, folder))), name);
+  assert(load('extension-page.js').includes(`Download version ${manifest.version}<`));
 });
 
 test('nothing changes for people without the extension', () => {
