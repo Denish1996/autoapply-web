@@ -19,7 +19,7 @@ function site() {
     setTimeout: (callback, ms) => setTimeout(callback, ms).unref(),
     navigator: { onLine: true }, Desk: { key: () => 'mock-key', current: () => null }, Vault: {} };
   const api = runInNewContext(['country-index-v1.js', 'job-countries-v1.js', 'job-search-v1.js', 'application-materials.js',
-    'application-kit.js', 'form-answers.js', 'direct-apply.js', 'letter-file.js', 'bridge.js', 'extension-link.js', 'device-queue.js'
+    'application-kit.js', 'form-answers.js', 'direct-apply.js', 'letter-file.js', 'resume-tailor.js', 'work-history.js', 'bridge.js', 'extension-link.js', 'device-queue.js'
   ].map(load).join('\n') + '\n({Extension,FormAnswers,Bridge,DeviceQueue})', context);
   const connect = origins => listeners.message.forEach(callback => callback({ source: window, origin: location.origin,
     data: { autoapplyExtension: 1, type: 'info', data: { version: '1.0.0', origins, gmail: false } } }));

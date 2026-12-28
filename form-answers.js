@@ -171,9 +171,11 @@ const FormAnswers = (() => {
   /** Index of the one option that says the same thing, or -1. Mirrors the bookmark's own matching. */
   function pick(options, wants) {
     const list = options.map(plain);
-    const only = test => {
+    const less = /\b(?:some|high school|(?<!post )secondary|incomplete)\b/;
+    const only = (test,wanted) => {
       const hits = list.flatMap((text,i)=>text && test(text) ? [i] : []);
-      return hits.length === 1 && !/\b(?:not|other than|except|excluding|without)\b/.test(list[hits[0]]) ? hits[0] : -1;
+      const text = list[hits[0]];
+      return hits.length === 1 && !/\b(?:not|other than|except|excluding|without)\b/.test(text) && (less.test(wanted) || !less.test(text)) ? hits[0] : -1;
     };
     for (const wanted of wants.map(plain).filter(Boolean)) {
       const exact = list.indexOf(wanted);
@@ -183,9 +185,9 @@ const FormAnswers = (() => {
         if (hits.length === 1) return hits[0];
         continue;
       }
-      const start = only(text=>text.startsWith(`${wanted} `));
+      const start = only(text=>text.startsWith(`${wanted} `),wanted);
       if (start >= 0) return start;
-      const inside = wanted.length > 3 ? only(text=>` ${text} `.includes(` ${wanted} `)) : -1;
+      const inside = wanted.length > 3 ? only(text=>` ${text} `.includes(` ${wanted} `),wanted) : -1;
       if (inside >= 0) return inside;
     }
     return -1;
@@ -223,7 +225,7 @@ const FormAnswers = (() => {
     .replace(/(?: (?:inc|incorporated|ltd|llc|corp|corporation|limited|company|co|gmbh|bv|b v|group))+$/,'');
   function pastEmployer(person, label, item) {
     const screen = person.profile.screening || {};
-    if (typeof screen.pastEmployers !== 'string' || !screen.pastEmployers.trim() || !item?.company) return null;
+    if (!item?.company) return null;
     const text = key(label).replace(/\?.*$/,'');
     const ask = /^(?:have you|were you|are you) (?:(?:ever|previously|been|currently|formerly|a|an) )*(?:worked|employed|employee|work)(?: (?:for|at|by|with|of|here))? ?(.*)$/.exec(text);
     if (!ask) return null;
@@ -231,9 +233,14 @@ const FormAnswers = (() => {
     const target = employerName(ask[1]);
     const here = /^(?:us|here|(?:this|our|the) (?:company|organi[sz]ation|group))(?: before| previously| in the past)?$/.test(plain(ask[1]));
     if (target && !here && target !== company) return null;
+    const same = name => name.length > 1 && (` ${name} `.includes(` ${company} `) || ` ${company} `.includes(` ${name} `));
+    // A job in the work history is a sure yes. That none is there proves nothing.
+    const {history} = person.profile;
+    if (history?.at && (history.work || []).some(job=>same(employerName(job.company)))) return 'Yes';
+    if (typeof screen.pastEmployers !== 'string' || !screen.pastEmployers.trim()) return null;
     const listed = screen.pastEmployers.split(/[,;\n]+/).map(employerName).filter(Boolean);
     if (/^(?:none|no|n a|never)$/.test(listed.join(' '))) return 'No';
-    return listed.some(name=>name.length > 1 && (` ${name} `.includes(` ${company} `) || ` ${company} `.includes(` ${name} `))) ? 'Yes' : 'No';
+    return listed.some(same) ? 'Yes' : 'No';
   }
   function standing(person, field, label, item) {
     const screen = person.profile.screening || {};

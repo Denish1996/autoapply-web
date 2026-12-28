@@ -254,7 +254,7 @@ const DirectApply = (() => {
     const resume = ApplicationKit.chooseResume(person,item);
     const read = ref.ats === 'recruitee' ? recruitee : manatal;
     const result = await read(person,item,ref,resume,signal);
-    return {resumeId:resume?.id || item.resumeId || '',preparedAt:Date.now(),spec:null,questions:[],needs:[],...result};
+    return {resumeId:ApplicationKit.savedResume(person,item)?.id || item.resumeId || '',preparedAt:Date.now(),spec:null,questions:[],needs:[],...result};
   }
 
   /** Posting text only, for the preview panel. */

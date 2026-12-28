@@ -14,6 +14,7 @@ const DeviceData = (() => {
       obj[parts.at(-1)] = type === 'list' ? words(value) : type === 'num' ?
         Number.isFinite(value) ? value : null : limit(value,600);
     }
+    if (record?.history) profile.history = WorkHistory.clean(record.history);
     if (record?.screening) profile.screening = ApplicantSetup.savedScreening(record);
     else if (record?.workAuthorization) {
       // Older profiles stored these for the applicant's own country.
@@ -54,6 +55,7 @@ const DeviceData = (() => {
         item.descriptionOverride = ApplicationMaterials.description(row.descriptionOverride);
         if (typeof row.letterOverride === 'string') item.letterOverride = row.letterOverride.trim().slice(0,8000);
         if (typeof row.notes === 'string') item.notes = row.notes.trim().slice(0,3000);
+        if (keep.test(row.sent?.key || '')) item.sent = {key:row.sent.key,name:limit(row.sent.name,180),tailored:row.sent.tailored === true};
       }
       if (state === 'submitted') {
         item.state = 'submitted';
@@ -78,6 +80,8 @@ const DeviceData = (() => {
     }
     return next;
   }
+  // The names under which copies of sent résumés are kept.
+  const keep = /^(?:cv-)?[a-f\d][a-f\d-]{10,60}$/i;
   const encode = async blob => {
     const bytes = new Uint8Array(await blob.arrayBuffer());
     let text = '';
@@ -85,20 +89,27 @@ const DeviceData = (() => {
     return btoa(text);
   };
   /** Résumé files inside an export, checked before they are stored. */
+  function document(row) {
+    const name = limit(row?.name,180);
+    const word = /\.docx$/i.test(name);
+    if (!word && !/\.pdf$/i.test(name) || typeof row.data !== 'string') return null;
+    try {
+      const bytes = Uint8Array.from(atob(row.data),c=>c.charCodeAt(0));
+      const head = String.fromCharCode(...bytes.subarray(0,4));
+      if (!bytes.length || bytes.length > 20*1024*1024 || head !== (word ? 'PK\u0003\u0004' : '%PDF')) return null;
+      return new File([bytes],name,{type:word ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'application/pdf'});
+    } catch { return null; /* Skip a damaged file and keep the rest. */ }
+  }
+  /** Copies of the résumés employers received, for the jobs that name them. */
+  function sentFrom(raw, jobs) {
+    const named = new Set(jobs.map(job => job.sent?.key).filter(Boolean));
+    return (Array.isArray(raw?.sent) ? raw.sent : []).slice(0,5000).filter(row => named.has(row?.key)).map(row => ({key:row.key,blob:document(row)})).filter(row => row.blob);
+  }
   function filesFrom(raw) {
     const out = [];
     for (const row of (Array.isArray(raw?.resumes) ? raw.resumes : []).slice(0,20)) {
-      const name = limit(row?.name,180);
-      const word = /\.docx$/i.test(name);
-      if (!word && !/\.pdf$/i.test(name) || typeof row.data !== 'string') continue;
-      try {
-        const bytes = Uint8Array.from(atob(row.data),c=>c.charCodeAt(0));
-        const head = String.fromCharCode(...bytes.subarray(0,4));
-        if (!bytes.length || bytes.length > 20*1024*1024 || head !== (word ? 'PK\u0003\u0004' : '%PDF')) continue;
-        const type = word ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : 'application/pdf';
-        out.push({resume:{id:Desk.key(),name,size:bytes.length,targetTitles:words(row.targetTitles),isDefault:row.isDefault === true,skills:words(row.skills)},
-          blob:new File([bytes],name,{type})});
-      } catch { /* Skip a damaged file and keep the rest. */ }
+      const blob = document(row);
+      if (blob) out.push({resume:{id:Desk.key(),name:blob.name,size:blob.size,targetTitles:words(row.targetTitles),isDefault:row.isDefault === true,skills:words(row.skills),text:limit(row.text,20000)},blob});
     }
     const main = out.findIndex(({resume})=>resume.isDefault);
     out.forEach(({resume},i)=>{ resume.isDefault = i === Math.max(0,main); });
@@ -106,18 +117,24 @@ const DeviceData = (() => {
   }
   async function backup(person) {
     const {profile,answers,search} = person;
-    const jobs = person.jobs.map(({url,title,company,location,state,postedAt,application_deadline,submittedAt,stage,verifyAt,countryCode,descriptionOverride,letterOverride,notes})=>
-      ({url,title,company,location,state,postedAt,application_deadline,submittedAt,stage,verifyAt,countryCode,descriptionOverride,letterOverride,notes}));
-    const resumes = [];
-    for (const {id,name,targetTitles,isDefault,skills} of person.resumes) {
-      const blob = await Desk.file(person.id,id);
-      if (blob) resumes.push({name,targetTitles,isDefault,skills,data:await encode(blob)});
+    const jobs = person.jobs.map(({url,title,company,location,state,postedAt,application_deadline,submittedAt,stage,verifyAt,countryCode,descriptionOverride,letterOverride,notes,sent})=>
+      ({url,title,company,location,state,postedAt,application_deadline,submittedAt,stage,verifyAt,countryCode,descriptionOverride,letterOverride,notes,...(sent && state === 'submitted' ? {sent} : {})}));
+    const sent = [];
+    for (const key of new Set(jobs.map(job => job.sent?.key).filter(Boolean))) {
+      const blob = await Desk.file(person.id,key);
+      if (blob) sent.push({key,name:blob.name,data:await encode(blob)});
     }
-    return {format:'autoapply-device-v2',profile,answers,search,jobs,resumes};
+    const resumes = [];
+    for (const {id,name,targetTitles,isDefault,skills,text} of person.resumes) {
+      const blob = await Desk.file(person.id,id);
+      if (blob) resumes.push({name,targetTitles,isDefault,skills,text,data:await encode(blob)});
+    }
+    return {format:'autoapply-device-v2',profile,answers,search,jobs,resumes,sent};
   }
   async function offer(raw) {
     const next = fromRecord(raw);
     const files = filesFrom(raw);
+    const copies = sentFrom(raw,next.jobs);
     const owner = S.userId;
     const confirmed = await modal({title:'Import as a new profile?',
       body:`<p><b>${esc(fullName(next))}</b> · ${next.jobs.length} tracked jobs · ${files.length} résumé ${files.length === 1 ? 'file' : 'files'}. Other profiles on this device stay as they are.</p>
@@ -128,6 +145,7 @@ const DeviceData = (() => {
     const imported = await Desk.change(next.id,(p,storage)=>{
       Object.assign(p,next);
       for (const {resume,blob} of files) storage.put(resume.id,blob);
+      for (const {key,blob} of copies) storage.put(key,blob);
     },{create:true,blobs:true});
     showPerson(imported);
     visit(next.jobs.length ? 'queue':'profile');
@@ -184,7 +202,7 @@ VIEWS.device = v => {
   v.innerHTML = `<h1>Device data and backup</h1><p class="sub">Your profiles and queue live in this browser and don’t sync by themselves. Use a private device.</p>
     <section class="card"><h2>${esc(fullName(S.user))}</h2><p>${S.user.jobs.length} tracked jobs · ${S.user.resumes.length} résumés</p>
       <div class="row">${button('backup',`${ICON.download} Export everything`,'primary')}${button('person','＋ Add another person')}${button('deletePerson','Delete profile','danger')}</div>
-      <p class="muted">The export holds your details, answers, job history and résumé files in plain form. Keep it private.</p>
+      <p class="muted">The export holds your details, work history, answers, job history and résumé files in plain form. Keep it private.</p>
     </section>
     <section class="card"><h2>Move to another device</h2>
       <p>Export here, sign in to AutoApply on the other device, then import that file there.</p>

@@ -7,7 +7,7 @@ import { runInNewContext } from 'node:vm';
 const load = name => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
 const { FormAnswers, Bridge, LetterFile, ApplicationKit, ApplicationMaterials } = runInNewContext([
   'country-index-v1.js', 'job-countries-v1.js', 'job-search-v1.js', 'application-materials.js',
-  'application-kit.js', 'form-answers.js', 'direct-apply.js', 'letter-file.js', 'bridge.js'
+  'application-kit.js', 'form-answers.js', 'direct-apply.js', 'letter-file.js', 'resume-tailor.js', 'work-history.js', 'bridge.js'
 ].map(load).join('\n') + '\n({FormAnswers,Bridge,LetterFile,ApplicationKit,ApplicationMaterials})', {
   URL, AbortSignal, Date, Desk: { key: () => 'mock-key' }
 });

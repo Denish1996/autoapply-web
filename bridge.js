@@ -4,7 +4,7 @@
 // for a page that belongs to a tracked job: a known hiring system, or a site the
 // applicant has approved here once.
 const Bridge = (() => {
-  const engineVersion = 2;
+  const engineVersion = 3;
   const accountSites = /(?:^|\.)(?:myworkdayjobs|myworkdaysite|myworkday|icims|taleo|oraclecloud|successfactors|sapsf|brassring|ultipro|smartrecruiters|jobvite|dayforcehcm|avature)\.(?:com|net|eu)$/;
   const recent = 14 * 86400000;
   const tidy = FormAnswers.tidy;
@@ -49,12 +49,21 @@ const Bridge = (() => {
     const left = [];
     const files = [];
     const asked = [];
+    const past = WorkHistory.entries(person);
     fields.forEach((field,i) => {
       // An answer given for this very application comes first.
       const given = field.kind === 'file' ? undefined : job?.replies?.[`q:${FormAnswers.key(field.label)}`];
       if (given !== undefined && given !== '') {
         const all = Array.isArray(given);
         return fills.push({i,value:all ? given.join('; ') : given,wants:all ? given : [given],...(all ? {all} : {})});
+      }
+      // Past jobs and schools are filled in entry by entry from the work history. Without one,
+      // only the first entry can be the current job.
+      if (field.part && (past[field.part === 'work' ? 'work' : 'schools'].length || field.row > 1)) {
+        const known = (person.answers || []).find(entry => FormAnswers.key(entry.question) === FormAnswers.key(field.label))?.answer;
+        if (known && field.kind !== 'agree') fills.push({i,value:known,wants:[known]});
+        else left.push({i,why:'unknown'});
+        return;
       }
       const result = FormAnswers.answer(person,field,job);
       if (field.kind === 'agree') {
@@ -76,7 +85,7 @@ const Bridge = (() => {
         fills.push({i,value:text,wants:[text]});
       } else {
         left.push({i,why:result.skip});
-        if (field.required && result.skip === 'unknown' && !result.type && FormAnswers.reusable(field)) {
+        if (field.required && !field.part && result.skip === 'unknown' && !result.type && FormAnswers.reusable(field)) {
           asked.push({question:tidy(field.label).slice(0,280),options:field.options.slice(0,30),required:field.required});
         }
       }
@@ -90,13 +99,17 @@ const Bridge = (() => {
   async function files(person, job, wanted) {
     const out = [];
     const missing = [];
+    let sent = null;
     for (const {i,kind,field} of wanted) {
       try {
         if (kind === 'resume') {
-          const resume = ApplicationKit.chooseResume(person,job);
+          let resume = ApplicationKit.chooseResume(person,job);
+          // A form that does not take this kind of file gets the applicant's own one.
+          if (resume?.tailored && !takes(field,resume.name)) resume = ApplicationKit.savedResume(person,job) || resume;
           const blob = resume && await Desk.file(person.id,resume.id);
           if (!blob?.size) throw new Error('No file');
           out.push({i,kind,name:blob.name || resume.name,type:blob.type,bytes:await blob.arrayBuffer()});
+          sent = {key:resume.id,name:blob.name || resume.name,tailored:resume.tailored === true};
         } else {
           const text = ApplicationKit.letter(person,job);
           const word = !field.accept || /docx|\*\/\*|wordprocessingml/i.test(field.accept);
@@ -107,14 +120,19 @@ const Bridge = (() => {
         }
       } catch { missing.push({i,why:'unknown'}); }
     }
-    return {out,missing};
+    return {out,missing,sent};
   }
+  const takes = (field, name) => {
+    const accept = String(field?.accept || '').toLowerCase(), ending = name.split('.').pop().toLowerCase();
+    return !accept || accept.includes('*/*') || accept.includes(ending) || ending === 'docx' && /wordprocessingml/.test(accept);
+  };
   function checked(fields) {
     if (!Array.isArray(fields)) return [];
     const text = (value,max) => typeof value === 'string' ? value.slice(0,max) : '';
-    return fields.slice(0,150).map(field=>({kind:text(field?.kind,12),type:text(field?.type,20),label:text(field?.label,600),
+    return fields.slice(0,240).map(field=>({kind:text(field?.kind,12),type:text(field?.type,20),label:text(field?.label,600),
       hint:text(field?.hint,300),placeholder:text(field?.placeholder,200),autocomplete:text(field?.autocomplete,80),accept:text(field?.accept,300),
       max:Number.isInteger(field?.max) && field.max > 0 ? field.max : 0,required:field?.required === true,
+      part:['work','school'].includes(field?.part) ? field.part : '',row:Number.isInteger(field?.row) && field.row > 0 ? field.row : 0,
       options:(Array.isArray(field?.options) ? field.options : []).slice(0,60).map(value=>text(value,160)).filter(Boolean)}));
   }
   /** Questions worth answering once. They appear under "For you" in AutoApply. */
@@ -189,6 +207,7 @@ if (typeof window !== 'undefined' && document.getElementById('view')) (() => {
       Bridge.remember(saved,result.asked,item.company);
       item.formOrigin = origin;
       item.openedAt = Date.now();
+      if (attached.sent) item.sent = attached.sent;
       item.filled = {fields:result.fills.length + attached.out.length,left:result.left.length + attached.missing.length,at:Date.now()};
       if (['queued','ready','details','opened','signin','verify'].includes(item.state)) {
         item.state = 'opened';
@@ -197,7 +216,10 @@ if (typeof window !== 'undefined' && document.getElementById('view')) (() => {
       item.updated = Date.now();
     });
     localStorage.setItem(Desk.pref('autofill'),'ready');
+    // Only for a form that has a place for past jobs or schools.
+    const past = message.history === true ? WorkHistory.entries(person) : null;
     send(origin,{type:'answers',person:nameOf(person),fills:result.fills,left:[...result.left,...attached.missing],files:attached.out,
+      ...(past?.work.length || past?.schools.length ? {history:past} : past ? {tip:'Check your work history once in AutoApply under Résumés. Then it fills in past jobs too.'} : {}),
       auto:person.autoSubmit === true,...secret,
       update:Number(message.v) < Bridge.engineVersion},attached.out.map(file=>file.bytes));
   }

@@ -19,19 +19,68 @@ function displayDay(value) {
   const date = new Date(value);
   return date.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
 }
-function indexRow(job, i) {
+/** Which of a posting's keywords the applicant has, once its text was read. The index holds titles
+    only, so boards that answer with a few kilobytes are asked for the rows on screen. */
+const Fits = (() => {
+  const texts = new Map();
+  const tried = new Set();
+  let rows = [];
+  let busy = 0;
+  const id = job => JobSearch.identity(job);
+  const comparable = person => !!(person.profile.skills?.length || person.profile.history?.at || person.resumes.some(file => file.text || file.skills?.length));
+  function note(job, description) {
+    if (!description) return;
+    texts.set(id(job),description);
+    if (texts.size > 400) texts.delete(texts.keys().next().value);
+  }
+  const of = job => {
+    const description = texts.get(id(job));
+    return description && comparable(S.user) ? JobKeywords.compare(S.user,{...job,description}) : null;
+  };
+  const allowed = () => S.tab === 'jobs' && !document.hidden && navigator.onLine && !navigator.connection?.saveData && navigator.connection?.type !== 'cellular';
+  async function work() {
+    while (rows.length && allowed()) {
+      const job = rows.shift();
+      if (tried.has(id(job))) continue;
+      tried.add(id(job));
+      const detail = await ApplicationKit.glance(job,AbortSignal.timeout(9000)).catch(() => ({}));
+      if (!detail.description) continue;
+      note(job,detail.description);
+      const at = S.feedData?.rows.findIndex(row => id(row) === id(job));
+      const line = at >= 0 && $(`#feedList [data-index-row="${at}"] .jk`);
+      if (line) line.innerHTML = rowFacts(S.feedData.rows[at]);
+    }
+  }
+  /** Reads on in the background, two at a time, for what is on the first screens. */
+  function fill(list) {
+    if (!S.user || !comparable(S.user) || !allowed()) return;
+    rows = list.slice(0,24).filter(job => !tried.has(id(job)));
+    while (busy < 2 && rows.length) {
+      busy++;
+      work().catch(() => {}).finally(() => { busy--; });
+      if (rows.length < 2) break;
+    }
+  }
+  return {note,of,fill,comparable};
+})();
+function rowFacts(job) {
   const providers = {jobbankca:'Job Bank',workday:'Workday',phenom:'Employer site',greenhouse:'Greenhouse',ashby:'Ashby',lever:'Lever',recruitee:'Recruitee',manatal:'Manatal'};
   const oneClick = ApplicationKit.oneClick(job);
   const label = providers[job.catalog] || 'Job site';
-  const style = job.workplace && !job.location.toLowerCase().includes(job.workplace) ? ` · ${esc(job.workplace)}` : '';
   const source = `Daily index from Stapply, updated ${displayDay(job.indexedAt)}. Check the original posting before applying.`;
   const stamp = job.freshness.live ? '<span class="good">Verified open</span>' : `Indexed ${esc(displayDay(job.indexedAt))}`;
+  const fit = Fits.of(job);
+  const match = fit ? `<span class="${fit.percent >= 45 ? 'good' : ''}" title="Keywords from the posting that are on your résumé">${fit.have.length} of ${fit.list.length} keywords</span> · ` : !job.score ? '' : `<span class="good">${job.score}% title fit</span> · `;
+  return `${oneClick ? '<span class="oneclick" title="AutoApply can fill in and send this application">1-click apply</span> ' : ''}${match}<span title="${esc(source)}">${esc(label)} · ${stamp}</span>${job.evidence?.term ? ` · ${esc(job.evidence.reason)}: ${esc(job.evidence.term)}` : ''}`;
+}
+function indexRow(job, i) {
+  const oneClick = ApplicationKit.oneClick(job);
+  const style = job.workplace && !job.location.toLowerCase().includes(job.workplace) ? ` · ${esc(job.workplace)}` : '';
   const link = `href="${esc(job.url)}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"`;
-  const match = !job.score ? '' : `<span class="good">${job.score}% title fit · </span>`;
   return `<div class="jrow index-row" data-index-row="${i}">${logoFor(job.company)}
     <div class="jmain"><a class="jt" data-preview ${link}>${esc(job.title)}</a>
       <div class="jm">${esc(job.company)} · ${esc(job.location.slice(0,95))}${style} · ${esc(postedText(job))}</div>
-      <div class="jk">${oneClick ? '<span class="oneclick" title="AutoApply can fill in and send this application">1-click apply</span> ' : ''}${match}<span title="${esc(source)}">${esc(label)} · ${stamp}</span>${job.evidence?.term ? ` · ${esc(job.evidence.reason)}: ${esc(job.evidence.term)}` : ''}</div>
+      <div class="jk">${rowFacts(job)}</div>
     </div>
     <div class="listing-actions">
       <button class="tbtn quiet" data-pick="hide" aria-label="Hide ${esc(job.title)}">Hide</button>
@@ -96,9 +145,23 @@ async function previewJob(job) {
     box.innerHTML = '<p class="muted">The full description isn’t available here. Open the original posting to read it.</p>';
     return;
   }
-  const skills = ApplicationMaterials.skillsMatching(person.profile,ApplicationKit.chooseResume(person,job),detail.description,8);
-  if (skills.length) $('#previewFit').innerHTML = `<div class="fit"><strong>On your résumé or profile</strong><div class="row">${skills.map(skill=>`<span class="chip submitted">${esc(skill)}</span>`).join('')}</div></div>`;
-  box.innerHTML = `<h2>About this job</h2><div class="posting-text">${esc(detail.description)}</div>`;
+  Fits.note(job,detail.description);
+  S.preview.description = detail.description;
+  paintPreviewWords();
+  // Some feeds mark bold text with asterisks.
+  box.innerHTML = `<h2>About this job</h2><div class="posting-text">${esc(detail.description.replace(/\*{2,}|_{3,}/g,''))}</div>`;
+}
+/** The posting's keywords beside what the applicant has. */
+function paintPreviewWords() {
+  const box = $('#previewFit');
+  if (!box || !S.preview?.description) return;
+  const {job,description} = S.preview;
+  if (!Fits.comparable(S.user)) {
+    box.innerHTML = `<p class="autofill-tip">${ICON.info}<span>Add your résumé to see which keywords of this job it covers.</span>${tabButton('resumes','Add résumé')}</p>`;
+    return;
+  }
+  const found = JobKeywords.compare(S.user,{...job,description});
+  box.innerHTML = found ? ResumeReview.words(found.list) : '';
 }
 /** One go-ahead covers every later click on Apply. It can be changed in Job preferences. */
 async function oneClickOn(owner, jobs) {
@@ -639,6 +702,7 @@ function paintFeed(d) {
   $('#feedList').innerHTML = d.total ? `<div class="jlist">${d.rows.slice(0,shown).map(indexRow).join('')}</div>` :
     d.indexBusy ? `<div class="skeleton" role="status" aria-label="Searching recent postings">${'<div class="sk-row"><b></b><span><i></i><i></i></span></div>'.repeat(6)}</div>` :
     `<div class="card empty"><div class="big">${ICON.search}</div><p>${empty}</p></div>`;
+  if (d.total) Fits.fill(d.rows);
   $('#leftpill').innerHTML = `${button('add','＋ Add by link')} ${tabButton('queue','View queue')}`;
   const queue = DeviceQueue.counts(S.user);
   $('#fside').innerHTML = `<div class="sbox plain"><div class="shead">On this device</div>

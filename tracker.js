@@ -10,14 +10,14 @@ const pipeline = (by, sent) => {
 };
 
 const STATE = {
-  queued:'Queued', preparing:'Preparing', ready:'Ready to apply', details:'Needs an answer',
+  queued:'Queued', preparing:'Preparing', ready:'Ready to apply', details:'Needs an answer', tailored:'Check résumé',
   review:'Review & send', approved:'Approved', sending:'Sending', opened:'In progress', signin:'Employer sign-in',
   verify:'Verification', check:'Check receipt', submitted:'Applied', closed:'Closed', skipped:'Skipped'
 };
 const statusChip = state => `<span class="chip ${state === 'submitted' ? 'submitted' :
-  ['verify','check','details','signin'].includes(state) ? 'needs_input' : state === 'review' ? 'matched' : ''}">${esc(STATE[state])}</span>`;
+  ['verify','check','details','signin'].includes(state) ? 'needs_input' : ['review','tailored'].includes(state) ? 'matched' : ''}">${esc(STATE[state])}</span>`;
 const roleButton = item => `<button class="role-name" data-do="open" data-job="${esc(item.id)}">${esc(item.title)}</button>`;
-const labels = {ready:'Apply',signin:'Continue sign-in',opened:'Did you submit?',review:'Review & send',verify:'Verify now',
+const labels = {tailored:'Check résumé',ready:'Apply',signin:'Continue sign-in',opened:'Did you submit?',review:'Review & send',verify:'Verify now',
   check:'Check status',details:'Add details',closed:'Details',submitted:'View details'};
 /** Prepared jobs that one press would send. */
 const canApplyNow = item => item.state === 'ready' && !item.refused && ApplicationKit.oneClick(item);
@@ -32,12 +32,12 @@ function trackedRow(item) {
   if (item.parked && Extension.connected()) controls[0] = button('showTab','Show tab','primary',item.id);
   else if (item.state === 'ready' && item.refused && Extension.covers(item)) controls[0] = button('open','Details','',item.id);
   else if (item.state === 'ready' && ApplicationKit.oneClick(item) && !item.refused) controls[0] = button('applyNow','Apply','primary',item.id);
-  if (['queued','ready','details','preparing','review'].includes(item.state)) controls.unshift(button('remove','Remove','ghost',item.id));
+  if (['queued','ready','details','tailored','preparing','review'].includes(item.state)) controls.unshift(button('remove','Remove','ghost',item.id));
   if (complete) controls.unshift(stageSelect(item));
   return `<article class="device-row">${logoFor(item.company)}
     <div class="role"><div class="row">${roleButton(item)}${statusChip(item.state)}</div>
       <div class="jm">${[item.company,item.location].filter(Boolean).map(esc).join(' · ')}</div>
-      <div class="muted row-note">${complete ? `${esc(item.receipt ? 'Sent by AutoApply' : item.imported ? 'Imported' : 'Marked by you')} · ${esc(displayDate(item.submittedAt))}${quiet >= 14 ? ` · No update in ${quiet} days. Consider a follow-up.` : ''}` : esc(Extension.status(item.id) || item.note)}${item.notes ? ` · <em>${esc(item.notes.slice(0,90))}</em>` : ''}</div></div>
+      <div class="muted row-note">${complete ? `${esc(item.receipt ? 'Sent by AutoApply' : item.imported ? 'Imported' : 'Marked by you')} · ${esc(displayDate(item.submittedAt))}${quiet >= 14 ? ` · No update in ${quiet} days. Consider a follow-up.` : ''}` : esc(Extension.status(item.id) || (item.state === 'tailored' && item.cv?.total ? `Résumé made for this job · ${item.cv.covered} of ${item.cv.total} keywords` : item.note))}${item.notes ? ` · <em>${esc(item.notes.slice(0,90))}</em>` : ''}</div></div>
     <div class="row methods">${controls.join('')}</div></article>`;
 }
 const quickMail = () => {
@@ -84,7 +84,7 @@ function updateTracker() {
   const list = $('#trackerList');
   if (!list || !S.user) return;
   const asked = $('#askedList');
-  if (asked && S.tab === 'questions' && !asked.contains(document.activeElement)) paintMarkup(asked,askedView());
+  if (asked && S.tab === 'questions' && !asked.contains(document.activeElement)) paintMarkup(asked,historyPrompt(S.user) + askedView());
   const progress = $('#trackerProgress');
   const state = DeviceQueue.counts(S.user);
   const show = S.tab === 'queue' || ['questions','mail'].includes(S.tab) && (state.busy.length || state.stopped);
@@ -111,14 +111,15 @@ function updateTracker() {
     empty = S.user.jobs.length ? words.length ? 'No applications match that search.' : 'No jobs in this stage.' : 'Your application history will appear here.';
   } else if (S.tab === 'questions') {
     rows = rows.filter(j=>DeviceQueue.waiting.has(j.state));
-    empty = S.user.asked?.length ? 'No applications are waiting.' : 'Nothing needs your attention right now.';
+    empty = S.user.asked?.length || WorkHistory.pending(S.user) ? 'No applications are waiting.' : 'Nothing needs your attention right now.';
   } else if (S.tab === 'mail') {
     rows = rows.filter(j=>j.state === 'verify');
     empty = 'No jobs waiting for verification. Use “Waiting for email” in a job to save your place.';
   }
   const primary = rows.find(j=>DeviceQueue.waiting.has(j.state));
   if (S.tab === 'queue' && primary) {
-    notes += `<div class="row section-title"><h2>${state.need} ready for your input</h2><span class="spacer"></span>${button('open','Continue next →','',primary.id)}</div>`;
+    const checks = S.user.jobs.filter(job => job.state === 'tailored').length;
+    notes += `<div class="row section-title"><h2>${state.need} ready for your input</h2><span class="spacer"></span>${checks > 1 ? button('approveAllCv',`Approve all ${checks} résumés`) : ''}${button('open','Continue next →','',primary.id)}</div>`;
     const ready = S.user.jobs.filter(canApplyNow);
     if (ready.length > 1) notes += `<div class="row">${button('applyAll',`Apply to all ${ready.length} ready jobs`,'primary')}</div>`;
   }
@@ -185,7 +186,7 @@ actions.copy = async (id,element)=>{
 function materialView(item) {
   const person = S.user;
   const data = ApplicationKit.fields(person);
-  const resume = ApplicationKit.chooseResume(person,item);
+  const resume = ApplicationKit.savedResume(person,item);
   const questions = item.questions || [];
   const answered = new Set(questions.map(q=>q.label));
   const hits = questions.map(q=>[q.label+(q.required?' *':''),FormAnswers.answer(person,{kind:'text',type:'text',label:q.label,options:[]},item).value]);
@@ -197,13 +198,15 @@ function materialView(item) {
     ['Are you willing to relocate?','Open to relocation']].map(([question,label])=>[label,ApplicationKit.known(person,question,item)])
     .filter(([,value])=>value);
   const letterOpen = S.drawer === item.id && $('.letter-panel')?.open;
-  const select = person.resumes.length ? `<label class="f"><span>Résumé</span><select id="jobResume" data-resume-for="${esc(item.id)}">
+  const cvLine = item.state === 'tailored' || item.cv && !item.cv.ok && !item.cv.off ? '' : ResumeReview.line(item);
+  const select = cvLine && !item.cv.off || item.cv && !item.cv.off && person.tailor !== false ? '' : person.resumes.length ? `<label class="f"><span>Résumé</span><select id="jobResume" data-resume-for="${esc(item.id)}">
     ${!resume ? '<option value="">Choose a résumé</option>' : ''}
     ${person.resumes.map(r=>`<option value="${esc(r.id)}" ${r.id === resume?.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>` : '';
   const prepared = Object.entries(data).filter(([key,value])=>value && !['first_name','last_name'].includes(key));
   return `<div class="row section-title"><h2>Your application</h2><span class="spacer"></span>${tabButton('setup',person.setupDone?'Edit application profile':'Application setup')}</div>
-    <div class="row attachment">${select}${resume ? button('file','Download','',resume.id) : tabButton('resumes','Add résumé')}
-    ${resume && navigator.canShare ? button('share','Share file','',resume.id) : ''}</div>
+    ${cvLine}${select || !item.cv ? `<div class="row attachment">${select}${resume ? button('file','Download','',resume.id) : tabButton('resumes','Add résumé')}
+    ${resume && navigator.canShare ? button('share','Share file','',resume.id) : ''}</div>` : ''}
+    ${!item.cv && ['ready','review','details'].includes(item.state) && ResumeTailor.on(person) && !ResumeTailor.describes(item) ? `<p class="fine tailor-tip">The posting says too little to make a résumé for it. ${button('description','Paste the job description','ghost',item.id)}</p>` : ''}
     ${prepared.length ? `<div class="copy-set">${prepared.map(([key,value])=>copyRow(displayFields[key],value)).join('')}</div>` :
       '<p class="muted">Save your profile or add a résumé to reuse your details automatically.</p>'}
     ${hits.length ? `<h2>Employer questions</h2><div class="copy-set">${hits.map(([q,value])=>value ? copyRow(q,value) :
@@ -217,7 +220,7 @@ function letterView(person,item,open) {
   const origin = item.descriptionOverride ? 'Description you provided' : item.descriptionSource || 'Posting description';
   const basis = description ? `${origin} · Review before using` : 'Draft based on the title and employer. Add the job description to tailor it.';
   return `<details class="letter-panel" ${open?'open':''}><summary>Cover letter</summary><p class="muted">${esc(basis)}</p>
-    ${description ? `<details class="cover-source"><summary>Description used</summary><div>${esc(description)}</div></details>` : ''}
+    ${description ? `<details class="cover-source"><summary>Description used</summary><div>${esc(description.replace(/\*{2,}|_{3,}/g,''))}</div></details>` : ''}
     <label class="f"><span>Cover letter for this job</span><textarea class="cover-draft" rows="10" maxlength="8000">${esc(ApplicationKit.letter(person,item))}</textarea></label>
     <div class="row steps">${button('copyLetter','Copy letter','primary',item.id)}${button('downloadLetter','Download Word','',item.id)}
       ${button('saveLetter','Save edits','',item.id)}${button('description',description?'Change job description':'Add job description','',item.id)}
@@ -268,14 +271,15 @@ actions.description = id => {
     try {
       await DeviceQueue.edit(id,entry=>{ entry.descriptionOverride = next; });
       root.replaceChildren();
-      toast(next ? 'Description saved for this job.' : 'Using the original listing details.');
+      const made = await DeviceQueue.described(id);
+      toast(made ? 'Saved. A résumé was made from it.' : next ? 'Description saved for this job.' : 'Using the original listing details.');
     } catch (error) { fail(error); }
   };
 };
 function directView(item) {
   const data = ApplicationKit.fields(S.user);
   const spec = item.spec;
-  const resume = S.user.resumes.find(r=>r.id === spec.resumeId);
+  const resume = spec.resumeId && spec.resumeId === item.cv?.key ? item.cv : S.user.resumes.find(r=>r.id === spec.resumeId);
   const rows = spec.ats ? [['Name',spec.name],['Email',spec.email],['Phone',spec.phone],['Résumé',spec.resumeId && resume?.name],
     ...spec.answers.map(({question,answer})=>[question,answer]),['Cover letter',spec.letter]].filter(([,value])=>value) :
     [...spec.send.map(key=>[displayFields[key],key === 'resume_file' ? resume?.name : data[key]]),...(spec.answers || []).map(({question,answer})=>[question,answer])];
@@ -288,6 +292,8 @@ function directView(item) {
       `<button class="btn primary online-only" id="directSubmit">Send application</button>`}
     <p class="muted">One application only. Sending cannot be undone.</p></section>`;
 }
+/** A résumé was made for this job and nobody has agreed to it yet. */
+const unseenCv = item => !!item.cv && !item.cv.ok && !item.cv.off && S.user.tailor !== false && ResumeTailor.ready(S.user);
 /** Only what the employer requires and nothing saved could answer. */
 function needsView(item) {
   const name = id => `need-${id}`;
@@ -301,6 +307,7 @@ function needsView(item) {
     if (need.kind === 'textarea') return `<textarea ${id} rows="4" required maxlength="${need.max || 4000}">${esc(given || '')}</textarea>`;
     if (need.kind === 'password') return `<input ${id} type="password" autocomplete="off" minlength="8" maxlength="72" required>`;
     if (need.kind === 'resume') return `<input ${id} type="file" accept=".pdf,.docx" required>`;
+    if (need.kind === 'month') return `<input ${id} inputmode="numeric" placeholder="MM/YYYY" pattern="(0?[1-9]|1[0-2])/(19|20)[0-9]{2}" maxlength="7" required value="${esc(given || '')}">`;
     const type = {email:'email',phone:'tel',date:'date',number:'number'}[need.kind] || 'text';
     return `<input ${id} type="${type}" ${type === 'number' ? 'step="any"' : ''} required maxlength="${need.max || 600}" value="${esc(given || '')}">`;
   };
@@ -315,11 +322,12 @@ function needsView(item) {
     ${item.needs.some(need=>need.id === '$password' || need.id.startsWith('$site:')) ? '<p class="fine">The password stays encrypted in this browser and is typed only into employer sign-up and sign-in pages.</p>' : ''}
     <form id="needsForm" class="needs">${item.needs.map(row).join('')}
       ${reuse ? '<label class="check"><input type="checkbox" id="keepAnswers" checked><span>Remember these answers for other applications</span></label>' : ''}
-      <button class="btn primary online-only" id="sendNeeds">${S.user.oneClick ? 'Save and apply' : 'Save and continue'}</button></form>
+      ${unseenCv(item) ? '<p class="fine">The résumé below goes with it.</p>' : ''}
+      <button class="btn primary online-only" id="sendNeeds">${unseenCv(item) ? S.user.oneClick ? 'Save, approve résumé and apply' : 'Save and approve résumé' : S.user.oneClick ? 'Save and apply' : 'Save and continue'}</button></form>
     <div class="row more-steps">${button('leaveDirect','Finish on the employer’s site instead','ghost',item.id)}</div></section>`;
 }
 async function submitNeeds(item, form) {
-  const answer = {replies:{},profile:{},keep:[]};
+  const answer = {replies:{},profile:{},keep:[],approve:unseenCv(item)};
   const keep = $('#keepAnswers',form)?.checked;
   for (const need of item.needs) {
     const field = form.elements[`need-${need.id}`];
@@ -343,7 +351,7 @@ async function submitNeeds(item, form) {
       const file = field.files[0];
       const parsed = await ProfileReader.suggest(file);
       answer.resume = {file,record:{id:Desk.key(),name:file.name,size:file.size,targetTitles:parsed.targetTitles.slice(0,6),
-        skills:Array.isArray(parsed.profile.skills) ? parsed.profile.skills.slice(0,60) : []}};
+        text:parsed.text || '',skills:Array.isArray(parsed.profile.skills) ? parsed.profile.skills.slice(0,60) : []}};
     } else {
       const value = field.value.trim();
       if (!value) throw new Error(`Answer: ${need.label.slice(0,80)}`);
@@ -455,6 +463,7 @@ function openJob(id, focus=true) {
   const host = new URL(job.url).hostname;
   S.drawer = id;
   const prior = $('.drawer')?.scrollTop || 0;
+  const unfolded = focus ? [] : [...document.querySelectorAll('.drawer details')].map(part => part.open);
   document.body.classList.add('drawer-open');
   const controls = pending ? `<div class="card in-drawer" id="drawerProgress"></div>` : '';
   $('#drawer').innerHTML = `<div class="drawer-bg" data-do="close"></div><div class="drawer job-panel" role="dialog" aria-modal="true" aria-labelledby="jobHeading">
@@ -468,12 +477,12 @@ function openJob(id, focus=true) {
     ${controls}
     ${job.state === 'submitted' ? `<h2>${esc(job.receipt ? 'Receipt: '+job.receipt : job.imported ? 'Imported application' : 'Marked submitted by you')}</h2>
       <div class="row"><span>${esc(displayDate(job.submittedAt))}</span>${stageSelect(job)}<span class="spacer"></span>
-        ${job.receipt ? '' : button('unsubmit','Not submitted after all','ghost',id)}</div>` : ''}
-    ${waiting ? (direct ? directView(job) : job.state === 'details' && job.needs?.length ? needsView(job) : employerView(job)) + materialView(job) : ''}
+        ${job.receipt ? '' : button('unsubmit','Not submitted after all','ghost',id)}</div>${ResumeReview.received(job)}` : ''}
+    ${waiting ? (job.state === 'tailored' ? ResumeReview.panel(job) : direct ? directView(job) : job.state === 'details' && job.needs?.length ? needsView(job) + (unseenCv(job) ? ResumeReview.panel(job) : '') : employerView(job)) + materialView(job) : ''}
     <label class="f job-notes"><span>Notes</span><textarea id="jobNotes" rows="3" maxlength="3000" placeholder="Recruiter, interview dates, anything to remember">${esc(job.notes || '')}</textarea></label>
     <div class="row drawer-foot">${tabButton('queue','View queue')}
       ${waiting ? button('next','Next job →','',id) : ''}
-      ${['ready','details','review'].includes(job.state) ? button('remove','Remove','ghost',id) : ''}
+      ${['ready','details','tailored','review'].includes(job.state) ? button('remove','Remove','ghost',id) : ''}
       ${['opened','check','verify','signin'].includes(job.state) ? button('archive','Skip','ghost',id) : ''}
     </div>
   </div>`;
@@ -520,6 +529,8 @@ function openJob(id, focus=true) {
     noteTimer = setTimeout(saveNotes,600);
   };
   notes.onchange = saveNotes;
+  const parts = [...document.querySelectorAll('.drawer details')];
+  if (unfolded.length === parts.length) parts.forEach((part,i) => { part.open = unfolded[i]; });
   if (focus) $('.drawer .drawer-head [data-do="close"]').focus();
   else $('.drawer').scrollTop = prior;
   updateOnlineControls();
@@ -533,12 +544,13 @@ actions.next = id => {
   if (next && next.id !== id) openJob(next.id);
   else visit('queue');
 };
-actions.remove = id => DeviceQueue.edit(id,(job,person)=>{
-  if (!['ready','details','review','preparing','queued'].includes(job.state)) throw new Error('Job changed. Check the current status.');
+actions.remove = async id => {
+  const job = byId(id);
+  await DeviceQueue.remove(id);
   Extension.stop(job).catch(fail);
-  person.jobs = person.jobs.filter(item=>item.id !== id);
-  person.batch = person.batch.filter(key=>key !== id);
-}).then(()=>{ toast('Removed from queue.'); paintProgress(); });
+  toast('Removed from queue.');
+  paintProgress();
+};
 actions.archive = id => DeviceQueue.edit(id,job=>{
   if (!['opened','verify','check','signin'].includes(job.state)) return;
   Extension.stop(job).catch(fail);

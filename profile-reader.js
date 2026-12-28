@@ -19,8 +19,7 @@ const ProfileReader = (() => {
     return y + Math.max(0, mi) / 12;
   }
 
-  // Words that make a line a job title (and not a project, a client or a sentence).
-  const ROLE = /\b(engineer|developer|programmer|analyst|manager|consultant|specialist|coordinator|administrator|admin|architect|scientist|designer|lead|director|associate|intern|officer|technician|assistant|representative|accountant|advisor|adviser|tester|head|vp|president|clerk|agent|nurse|teacher|instructor|operator|owner|founder|strategist|writer|editor|researcher|supervisor|partner|executive|controller|auditor|recruiter|planner|buyer|coach|trainer|tutor|cashier|associate|support|devops|sre|qa|staff|principal)\b/i;
+  const {ROLE} = ResumeReader;
   const NOT_A_JOB = /^(project|projects|client|clients|customer|environment|technologies|tech stack|tools|course|thesis|award|certification)s?\s*[:|–—-]/i;
   const SECTION_HEAD = /^(work |professional |relevant |employment )?(experience|employment|work history|career history|projects?|personal projects|academic projects|education|certifications?|skills|technical skills|summary|profile|awards|publications|volunteer(ing)?|activities|interests|references|languages|courses|training)\b[:\s]*$/i;
   const cleanLabel = (s) => String(s).replace(/^(title|role|position|designation)\s*:\s*/i, "").trim();
@@ -75,7 +74,7 @@ const ProfileReader = (() => {
 
     const email = t.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/)?.[0];
     if (email) { p.email = email.toLowerCase(); found.push("email"); }
-    const phone = t.match(/(?:\+?\d{1,3}[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/)?.[0];
+    const phone = t.match(/(?:\+?\d{1,3}[ .-]?)?\(?\d{3}\)?[ .-]?\d{3}[ .-]?\d{4}\b|\+\d{1,3}[ -]?\d{4,5}[ -]?\d{4,6}\b/)?.[0];
     if (phone) { p.phone = phone.trim(); found.push("phone"); }
     const li = t.match(/(?:https?:\/\/)?(?:[a-z]{2,3}\.)?linkedin\.com\/in\/[\w%-]+\/?/i)?.[0];
     if (li) { p.links.linkedin = li.startsWith("http") ? li : `https://${li}`; found.push("LinkedIn"); }
@@ -83,7 +82,7 @@ const ProfileReader = (() => {
     if (gh) { p.links.github = gh.startsWith("http") ? gh : `https://${gh}`; found.push("GitHub"); }
 
     // name: the first short line of words (before contact details)
-    const nameLine = lines.slice(0, 5).find((l) => !/@|\d{3}|http|linkedin|resume|curriculum/i.test(l) && /^[A-Za-zÀ-ÿ'’. -]{3,40}$/.test(l) && l.split(/\s+/).length <= 4);
+    const nameLine = lines.slice(0, 5).find((l) => !/@|\d{3}|http|linkedin|resume|curriculum|^(?:professional |career |personal )?(?:profile|summary|objective|contact|about me|experience|education|skills)\b/i.test(l) && /^[A-Za-zÀ-ÿ'’. -]{3,40}$/.test(l) && l.split(/\s+/).length <= 4);
     if (nameLine) {
       const parts = (nameLine === nameLine.toUpperCase() ? titleCase(nameLine) : nameLine).split(/\s+/);
       p.firstName = parts[0]; p.lastName = parts.slice(1).join(" "); found.push("name");
@@ -207,55 +206,59 @@ const ProfileReader = (() => {
   }
 
 
-  async function pdfText(file) {
-    const pdf = await import('./vendor/pdf.min.mjs');
-    pdf.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdf.worker.min.mjs',location.href).href;
-    const loader = pdf.getDocument({data:new Uint8Array(await file.arrayBuffer()),
-      isEvalSupported:false, useSystemFonts:false, disableFontFace:true, verbosity:0});
-    try {
-      const doc = await loader.promise;
-      const rows = [];
-      for (let index=1; index<=Math.min(doc.numPages,12); index++) {
-        const page = await doc.getPage(index);
-        const {items} = await page.getTextContent();
-        let y;
-        let line = '';
-        for (const token of items) {
-          const top = token.transform?.[5];
-          if (y != null && top != null && Math.abs(top-y)>2) {
-            rows.push(line);
-            line = '';
-          }
-          y = top;
-          line += token.str || '';
-          if (token.hasEOL) { rows.push(line); line = ''; y = null; }
-        }
-        rows.push(line);
-        page.cleanup();
-      }
-      return rows.join('\n');
-    } finally { await loader.destroy(); }
-  }
-  async function wordText(file) {
-    const archive = await JSZip.loadAsync(await file.arrayBuffer());
-    const entry = archive.file('word/document.xml');
-    if (!entry || !(entry._data?.uncompressedSize <= 5000000)) throw new Error('Invalid or too large document.');
-    const xml = await entry.async('string');
-    if (/<!DOCTYPE/i.test(xml)) throw new Error('Unsupported document.');
-    const body = new DOMParser().parseFromString(xml,'application/xml');
-    return Array.from(body.getElementsByTagNameNS('*','p'),paragraph=>paragraph.textContent).join('\n');
-  }
-  async function suggest(file) {
-    const pdf = /\.pdf$/i.test(file.name);
-    if (!file.size || file.size > 20*1024*1024 || !/\.(?:docx|pdf)$/i.test(file.name)) {
-      throw new Error('Select a PDF or Word résumé up to 20 MB.');
+  const monthsOf = value => {
+    const [year,month] = String(value || '').split('-').map(Number);
+    return year ? year * 12 + (month || 1) - 1 : 0;
+  };
+  /** Years at work, counting time in two jobs once and leaving out gaps. */
+  function yearsWorked(work, now = new Date()) {
+    const today = now.getFullYear() * 12 + now.getMonth();
+    const spans = work.map(job => [monthsOf(job.from),job.current ? today : monthsOf(job.to) + (/-/.test(job.to) ? 1 : 0)]).filter(([from,to]) => from && to >= from).sort((a,b) => a[0] - b[0]);
+    let total = 0, end = 0;
+    for (const [from,to] of spans) {
+      total += Math.max(0,to - Math.max(from,end));
+      end = Math.max(end,to);
     }
-    const bytes = new Uint8Array(await file.slice(0,5).arrayBuffer());
-    const prefix = String.fromCharCode(...bytes);
-    if (pdf ? prefix !== '%PDF-' : !prefix.startsWith('PK')) throw new Error('The file does not match its format. Choose another résumé.');
-    const text = await (pdf ? pdfText(file) : wordText(file)).catch(()=> '');
-    if (!text.trim()) return {profile:{},targetTitles:[],found:[]};
-    return profileFromResume(text.slice(0,60000));
+    return Math.round(total / 12);
   }
-  return {suggest,profileFromResume};
+  const latest = work => work.filter(job => job.current).sort((a,b) => monthsOf(b.from) - monthsOf(a.from))[0] || [...work].sort((a,b) => monthsOf(b.to) - monthsOf(a.to))[0];
+  const ranks = [/\b(?:ph\.?\s?d|doctor)/i,/\b(?:master|m\.?\s?(?:sc|eng|tech|ba|a|s|ed)\b)/i,/\b(?:bachelor|b\.?\s?(?:sc|eng|tech|com|e|a|s|ed|ba|ca)\b)/i,/\b(?:associate|diploma|certificate)/i];
+  const highest = schools => [...schools].map(item => ({item,rank:(ranks.findIndex(test => test.test(item.degree)) + 1 || 5) + (/\b(?:high|secondary) school\b/i.test(item.degree) ? 4 : 0)})).sort((a,b) => a.rank - b.rank)[0]?.item;
+  /** "Architectural Technician Diploma" → "Architectural Technician", "Bachelor of Commerce" → "Commerce". */
+  function fieldOf(degree) {
+    const text = String(degree || '').replace(/\([^)]*\)/g,' ').replace(/\b(?:advanced|graduate|post-?graduate|ontario|college|secondary school|high school|diploma|certificate|program(?:me)?|degree|honou?rs|bachelor(?:['’]?s)?|master(?:['’]?s)?|associate(?:['’]?s)?|of|in|courses)\b/gi,' ')
+      .replace(/^[\s,–—-]+|[\s,–—-]+$/g,'').replace(/\s+/g,' ');
+    return text.length > 3 && text.length < 60 && !/^(?:science|arts|applied science|technology|engineering|education)$|\./i.test(text) ? text : '';
+  }
+  /** Everything one résumé file says: profile fields, work history and skills. */
+  async function suggest(file) {
+    const {lines,links,pages} = await ResumeReader.lines(file);
+    const text = lines.map(line => `${line.bullet ? '• ' : ''}${line.text.replace(/\t/g,'  ')}`).join('\n').slice(0,60000);
+    if (!text.trim()) return {profile:{},targetTitles:[],found:[],history:null,text:'',pages};
+    const {profile,found,targetTitles} = profileFromResume(text);
+    const {history,skills,spare} = ResumeReader.parse(lines);
+    const site = pattern => links.find(link => pattern.test(link))?.split('?')[0];
+    profile.links.linkedin ||= site(/^https?:\/\/(?:[a-z]{2,3}\.)?linkedin\.com\/in\/[^/]+/i);
+    profile.links.github ||= site(/^https?:\/\/(?:www\.)?github\.com\/[^/]+\/?$/i);
+    const job = latest(history.work);
+    if (job) Object.assign(profile,{currentTitle:job.title || profile.currentTitle,currentCompany:job.company || profile.currentCompany,yearsExperience:yearsWorked(history.work)});
+    const study = highest(history.schools);
+    if (study) profile.education = {school:study.school,degree:study.degree,field:study.field || fieldOf(study.degree),graduationYear:study.to.slice(0,4),level:degreeLevel(study.degree)};
+    // Named skills first, then tools and certificates mentioned anywhere else.
+    const listed = new Set(skills.flatMap(skill => [...JobKeywords.find(skill,{loose:true}).keys()]));
+    const mentioned = [...JobKeywords.find(text).keys()].filter(name => !listed.has(name) && (skills.length ? ['tool'].includes(JobKeywords.entries.get(name).kind) : ['tool','skill'].includes(JobKeywords.entries.get(name).kind)));
+    profile.skills = [...skills,...mentioned.map(name => JobKeywords.entries.get(name).kind === 'skill' ? name[0].toUpperCase() + name.slice(1) : name)].slice(0,60);
+    const titles = [];
+    const plainWords = title => title.toLowerCase().split(/[^\p{L}+#]+/u).filter(word => word.length > 2 && !/^(?:senior|junior|lead|head|chief|staff|principal|assistant|associate|manager|and|the|for)$/.test(word));
+    for (const item of history.work.filter((item,i,all) => all.length < 2 || !/\b(?:intern|internship|co-?op|student|trainee|placement|volunteer|project)\b/i.test(item.title))) {
+      const title = looksLikeTitle(item.title) && searchableTitle(item.title);
+      if (!title || titles.includes(title) || titles.length > 2) continue;
+      // Work in another field years ago is on the résumé, but it is not what someone looks for now.
+      const until = Number((item.to || item.from || '').slice(0,4));
+      const close = item.current || !until || until >= new Date().getFullYear() - 3 || titles.some(known => plainWords(known).some(word => plainWords(title).includes(word)));
+      if (!titles.length || close) titles.push(title);
+    }
+    return {profile,found,targetTitles:titles.length ? titles : targetTitles,history,spare,text:text.slice(0,20000),pages};
+  }
+  return {suggest,profileFromResume,yearsWorked};
 })();

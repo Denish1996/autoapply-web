@@ -1,7 +1,7 @@
 // Browser-only queue. No task messages, server fallbacks, alarms or background sync.
 const DeviceQueue = (() => {
   const work = new Set(['queued','preparing','approved','sending']);
-  const waiting = new Set(['ready','details','review','verify','check','opened','signin']);
+  const waiting = new Set(['ready','details','tailored','review','verify','check','opened','signin']);
   const uncertain = 'The connection ended before a receipt arrived. Check with the employer. This job will not be sent again automatically.';
   const extension = () => typeof Extension !== 'undefined' && Extension.connected();
   // A hidden tab is slowed down too much to rely on, unless the extension keeps time for it.
@@ -139,7 +139,8 @@ const DeviceQueue = (() => {
     });
     if (id !== owner) return;
     if (size) {
-      const note = saved.stopped ? 'Queue stopped. Press Resume when ready.' : !usable() ? 'Saved on this device. Processing resumes when you return online.' : auto && saved.oneClick ? 'Filling in and sending. You can keep browsing.' : 'Preparing on this device.';
+      const note = saved.stopped ? 'Queue stopped. Press Resume when ready.' : !usable() ? 'Saved on this device. Processing resumes when you return online.' : typeof ResumeTailor !== 'undefined' && ResumeTailor.on(saved) && ResumeTailor.reviewed(saved) ? `Making ${size === 1 ? 'a résumé for it. You approve it' : 'a résumé for each. You approve them'} before anything is sent.` :
+        auto && saved.oneClick ? 'Filling in and sending. You can keep browsing.' : 'Preparing on this device.';
       message(`${size} ${size === 1 ? 'job' : 'jobs'} queued`,note);
     } else message('Already tracked','No duplicate was added.');
     wake();
@@ -159,15 +160,95 @@ const DeviceQueue = (() => {
     });
     if (id === owner) wake();
   }
-  function edit(id, callback) {
+  function edit(id, callback, options) {
     const personId = owner;
-    return Desk.change(personId, person => {
+    return Desk.change(personId, (person,storage) => {
       if (personId !== owner || personId !== Desk.current()) throw new Error('Profile changed.');
       const item = person.jobs.find(job => job.id === id);
       if (!item) throw new Error('This job is no longer in the queue.');
-      callback(item,person);
+      callback(item,person,storage);
       item.updated = Date.now();
+    },options);
+  }
+
+  // ---- a résumé for each job ----
+  /** The facts kept beside the job. The file itself is stored like every other file. */
+  const facts = (made, item, person) => ({key:`cv-${item.id}`,name:made.file.name,size:made.file.size,at:Date.now(),revision:person.settingsRevision,
+    covered:made.covered,total:made.total,hidden:made.hidden,show:item.cv?.show || [],hide:item.cv?.hide || [],ok:false,off:false});
+  /** Makes one unless this job has an approved one, uses the applicant's own file or says too little. */
+  async function tailor(person, item) {
+    if (typeof ResumeTailor === 'undefined' || !ResumeTailor.on(person) || item.cv?.ok || item.cv?.off || !ResumeTailor.describes(item)) return null;
+    const made = await ResumeTailor.make(person,item);
+    return {file:made.file,cv:facts(made,item,person)};
+  }
+  const outdated = (person, item) => item.state === 'tailored' && !!item.cv && !item.cv.ok && item.cv.revision !== person.settingsRevision;
+  /** Changes what the résumé for one job shows, and makes it again. */
+  async function retailor(id, change = () => {}) {
+    const person = await Desk.get(owner);
+    const now = person?.jobs.find(job => job.id === id);
+    if (!now?.cv || !['tailored','details','ready','review'].includes(now.state)) throw new Error('This application changed. Open it again.');
+    const item = {...now,cv:{...now.cv,show:[...(now.cv.show || [])],hide:[...(now.cv.hide || [])]}};
+    change(item.cv);
+    const made = await ResumeTailor.make(person,item);
+    await edit(id,(job,current,storage) => {
+      if (job.state !== now.state || current.settingsRevision !== person.settingsRevision) throw new Error('This application changed. Open it again.');
+      job.cv = {...facts(made,item,person),ok:now.cv.ok};
+      storage.put(job.cv.key,made.file);
+    },{blobs:true});
+  }
+  /** The applicant pasted what the job asks for. Now there is something to make a résumé from. */
+  async function described(id) {
+    const person = await Desk.get(owner);
+    const now = person?.jobs.find(job => job.id === id);
+    if (!now || now.cv?.off || !['ready','tailored','review','details'].includes(now.state)) return false;
+    const item = {...now,cv:now.cv && {...now.cv,ok:false}};
+    const made = await tailor(person,item);
+    if (!made) return false;
+    const hold = ResumeTailor.reviewed(person);
+    await edit(id,(job,current,storage) => {
+      if (job.state !== now.state || current.settingsRevision !== person.settingsRevision) throw new Error('This application changed. Open it again.');
+      job.cv = {...made.cv,ok:!hold};
+      storage.put(made.cv.key,made.file);
+      if (hold && ['ready','review'].includes(job.state)) touched(job,{state:'tailored',approval:null,spec:null,note:'A résumé was made for this job. Look it over before it is sent.'});
+      // A form that is ready to send names its attachment, so it is filled in again.
+      else if (job.state === 'review') {
+        touched(job,{state:'queued',approval:null,spec:null,note:''});
+        track(current,job);
+      }
+    },{blobs:true});
+    wake();
+    return true;
+  }
+  /** Goes on after the applicant looked at the résumé. own: send the saved file instead. */
+  async function approveResume(ids, {own = false} = {}) {
+    const personId = owner;
+    const before = await Desk.get(personId);
+    // What was on the screen came from the profile as it is now. So must the file.
+    if (!own) for (const item of before?.jobs || []) if (ids.includes(item.id) && outdated(before,item)) await retailor(item.id);
+    await Desk.change(personId,person => {
+      if (personId !== owner || personId !== Desk.current()) throw new Error('Profile changed.');
+      if (!person.jobs.some(j => work.has(j.state))) person.batch = [];
+      for (const item of person.jobs) {
+        if (!ids.includes(item.id) || item.state !== 'tailored' || !item.cv) continue;
+        Object.assign(item.cv,{ok:!own,off:own});
+        // A job for the employer's own page has nothing left to prepare.
+        if (!item.auto && !direct(item)) touched(item,{state:'ready',note:'Résumé ready. Apply on the employer’s page.'});
+        else {
+          touched(item,{state:'queued',approval:null,spec:null,tries:0,note:''});
+          track(person,item);
+        }
+      }
     });
+    if (personId === owner) wake();
+  }
+  /** Takes a job off the list together with the files made for it. */
+  function remove(id) {
+    return edit(id,(job,person,storage) => {
+      if (!['ready','details','tailored','review','preparing','queued'].includes(job.state)) throw new Error('Job changed. Check the current status.');
+      if (job.cv?.key) storage.remove(job.cv.key);
+      person.jobs = person.jobs.filter(item => item.id !== id);
+      person.batch = person.batch.filter(key => key !== id);
+    },{blobs:true});
   }
   async function approve(id, snapshot) {
     if (!usable()) throw new Error('Return online to approve this application.');
@@ -188,7 +269,7 @@ const DeviceQueue = (() => {
     wake();
   }
   /** Saves the missing answers for one application, then lets it continue. */
-  async function answer(id, {replies = {}, profile = {}, keep = [], resume = null} = {}) {
+  async function answer(id, {replies = {}, profile = {}, keep = [], resume = null, approve = false} = {}) {
     const personId = owner;
     await Desk.change(personId,(person,storage) => {
       if (personId !== owner || personId !== Desk.current()) throw new Error('Profile changed.');
@@ -210,6 +291,8 @@ const DeviceQueue = (() => {
       }
       item.replies = {...item.replies,...replies};
       if (person.oneClick) item.auto = true;
+      // New contact details change the résumé too, so it is made again below.
+      if (approve && item.cv && !item.cv.off) item.cv.ok = !Object.keys(profile).length;
       if (general) invalidate(person);
       if (item.state !== 'queued') touched(item,{state:'queued',approval:null,spec:null,note:''});
       track(person,item);
@@ -246,30 +329,55 @@ const DeviceQueue = (() => {
     const revision = person.settingsRevision;
     const attempt = Desk.key();
     run.item = item.id;
-    const update = callback => Desk.change(run.id, p => {
+    const update = (callback, blobs = false) => Desk.change(run.id, (p,storage) => {
       const current = p.jobs.find(j=>j.id === item.id);
       if (!current || p.stopped || !valid(run) || p.settingsRevision !== revision) return false;
-      return callback(current,p);
-    });
-    const claimed = await update(job => {
+      return callback(current,p,storage);
+    },{blobs});
+    let claimed = await update(job => {
       if (job.state !== item.state || job.updated !== item.updated) return false;
       touched(job,{attempt, state:approval ? 'approved' : 'preparing',note:'Checking the employer listing…'});
     });
     if (!claimed) return;
     guard(run);
     const stillMine = current => current.attempt === attempt && ['preparing','approved'].includes(current.state);
-    let result;
-    try {
-      result = {tries:0,...await ApplicationKit.prepare(claimed,item,signal)};
-    } catch (error) {
-      guard(run);
-      const tries = (item.tries || 0) + 1;
-      if (item.auto && !approval && tries < 3) {
-        run.wait = 5000 * tries;
-        result = {state:'queued',tries,note:'The employer’s system did not answer. Trying again shortly.',spec:null};
-      } else result = {state:'ready',tries:0,note:'Could not verify this listing. Check the original site before applying.',spec:null};
+    async function prepared() {
+      try {
+        return {tries:0,...await ApplicationKit.prepare(claimed,item,signal)};
+      } catch {
+        guard(run);
+        const tries = (item.tries || 0) + 1;
+        if (item.auto && !approval && tries < 3) {
+          run.wait = 5000 * tries;
+          return {state:'queued',tries,note:'The employer’s system did not answer. Trying again shortly.',spec:null};
+        }
+        return {state:'ready',tries:0,note:'Could not verify this listing. Check the original site before applying.',spec:null};
+      }
     }
+    let result = await prepared();
     guard(run);
+    // The posting is known now. Make a résumé for it and, unless told otherwise, show it first.
+    if (!approval && ['ready','review','details'].includes(result.state)) {
+      const made = await tailor(claimed,{...item,...result}).catch(() => null);
+      guard(run);
+      if (made) {
+        const hold = ResumeTailor.reviewed(claimed);
+        const asks = result.state === 'details' && result.needs?.length > 0;
+        const kept = await update((current,p,storage) => {
+          if (!stillMine(current)) return false;
+          storage.put(made.cv.key,made.file);
+          touched(current,{...result,cv:{...made.cv,ok:!hold},approval:null,...(!hold ? {state:'preparing'} :
+            {spec:null,attempt:null,capped:false,...(asks ? {} : {state:'tailored',note:'A résumé was made for this job. Look it over before it is sent.'})})});
+        },true);
+        if (!kept || hold) return;
+        guard(run);
+        claimed = kept;
+        item = kept.jobs.find(job => job.id === item.id);
+        // A form that can be sent from here names its attachment, so it is filled in again with the new one.
+        if (direct(item)) result = await prepared();
+        guard(run);
+      }
+    }
     result.capped = false;
     // Pressing Apply was the go-ahead. It covers complete forms only, within the daily limit.
     if (!approval && item.auto && claimed.oneClick === true && result.state === 'review' && !item.refused) {
@@ -314,7 +422,9 @@ const DeviceQueue = (() => {
     }
     const marked = await update((job,p) => {
       if (!stillMine(job) || (sender ? !job.auto || !p.oneClick : job.approval !== approval) || sentToday(p) >= p.search.dailyCap) return false;
-      touched(job,{...(sender ? result : {}),approval,sentAt:Date.now(),state:'sending',note:'Sending directly to the employer. Waiting for a receipt…'});
+      const {resumeId} = result.spec, file = resumeId && ApplicationKit.chooseResume(p,job);
+      touched(job,{...(sender ? result : {}),approval,sentAt:Date.now(),state:'sending',note:'Sending directly to the employer. Waiting for a receipt…',
+        sent:file ? {key:resumeId,name:file.name,tailored:file.tailored === true} : null});
     });
     if (!marked) return;
     run.wait = 3200;
@@ -373,6 +483,11 @@ const DeviceQueue = (() => {
     guard(run);
     let person = await Desk.get(run.id);
     if (person && !person.stopped && person.jobs.some(j=>j.capped)) person = await Desk.change(run.id,release) || person;
+    // Résumés waiting for a look follow the profile. This needs no connection.
+    for (const item of person?.jobs || []) if (typeof ResumeTailor !== 'undefined' && outdated(person,item) && ResumeTailor.ready(person)) {
+      await retailor(item.id).catch(() => {});
+      guard(run);
+    }
     if (!person || person.stopped || !person.jobs.some(j=>work.has(j.state))) return;
     guard(run);
     if (person.jobs.some(j=>['sending','preparing'].includes(j.state))) {
@@ -413,7 +528,9 @@ const DeviceQueue = (() => {
     }
     if (valid(run) && count && !run.wait) {
       const status = counts(person);
-      if (status.need) message('Applications prepared',`${status.need} ${status.need === 1 ? 'job needs' : 'jobs need'} your attention in Queue.`);
+      const check = person.jobs.filter(job => job.state === 'tailored').length;
+      if (check && check === status.need) message(check === 1 ? 'A résumé is ready' : `${check} résumés are ready`,'Look over each one in Queue and approve it. It is sent after that.');
+      else if (status.need) message('Applications prepared',`${status.need} ${status.need === 1 ? 'job needs' : 'jobs need'} your attention in Queue.`);
       else if (!status.sent) message('Queue checked','See Applications for closed listings.');
     }
   }
@@ -446,6 +563,6 @@ const DeviceQueue = (() => {
   window.addEventListener('online',()=>wake());
   window.addEventListener('pageshow',()=>wake());
   window.addEventListener('storage',() => { if (owner !== Desk.current()) cancel(); });
-  return {work,waiting,usable,jobsFor,sentToday,attach,detach,stop,resume,sync,enqueue,add,retry,edit,answer,approve,
+  return {work,waiting,usable,jobsFor,sentToday,attach,detach,stop,resume,sync,enqueue,add,retry,edit,answer,approve,tailor,retailor,described,approveResume,remove,
     invalidate,counts,recover,cancel,wake};
 })();

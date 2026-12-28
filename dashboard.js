@@ -86,7 +86,7 @@ const tabs = [
   ['questions',ICON.questions,'For you'], ['resumes',ICON.resumes,'Résumés'], ['profile',ICON.profile,'Profile']
 ];
 const menuTabs = [['profile',ICON.profile,'Profile'],['setup',ICON.applications,'Application setup'],['preferences',ICON.preferences,'Job preferences'],
-  ['autofill',ICON.check,'Autofill button'],['mail',ICON.mail,'Verification email'],['device',ICON.database,'Device data and backup']];
+  ['history',ICON.jobs,'Work history'],['autofill',ICON.check,'Autofill button'],['mail',ICON.mail,'Verification email'],['device',ICON.database,'Device data and backup']];
 const initials = p => `${p.firstName?.[0] || ''}${p.lastName?.[0] || ''}`.toUpperCase() || 'Me';
 const fullName = person => ApplicationKit.fields(person).name || person.profile.email || 'My profile';
 const byId = id => S.user?.jobs.find(item=>item.id === id);
@@ -123,7 +123,7 @@ async function listPeople() {
 function renderNav() {
   if (!S.user) return;
   const state = DeviceQueue.counts(S.user);
-  const counts = {queue:state.all.length,questions:state.need + (S.user.asked?.length || 0)};
+  const counts = {queue:state.all.length,questions:state.need + (S.user.asked?.length || 0) + (WorkHistory.pending(S.user) ? 1 : 0)};
   $('#nav').innerHTML = tabs.map(([id,ic,label]) => `<button data-tab="${id}" ${id === S.tab ? 'class="on" aria-current="page"' : ''}>
     <span class="ic">${ic}</span>${label}${counts[id] ? `<span class="n ${id==='queue' ? 'soft' : ''}">${counts[id]}</span>` : ''}</button>`).join('');
   $('#avatar').textContent = initials(S.user.profile);
@@ -164,13 +164,14 @@ function showPerson(person) {
   DeviceQueue.attach(person.id);
   listPeople().catch(fail);
   render();
+  if (person.resumes.some(file => file.text === undefined)) setTimeout(() => WorkHistory.readSaved(person).catch(() => {}),1500);
 }
 /** A job just applied to from the list may need one answer. Ask while the applicant is still there. */
 function offerQuestions(person) {
   const item = S.awaiting && person.jobs.find(job => job.id === S.awaiting);
   if (!item || DeviceQueue.work.has(item.state)) return;
   S.awaiting = null;
-  if (item.state === 'details' && !S.drawer && !$('#modal').childElementCount) openJob(item.id);
+  if (['details','tailored'].includes(item.state) && !S.drawer && !$('#modal').childElementCount) openJob(item.id);
 }
 function updateState(person) {
   if (!S.user || !Desk.permitted() || person.id !== S.userId || person.erased || person.revision <= S.user.revision) return;
@@ -189,6 +190,7 @@ function updateState(person) {
     if (!now) closeDrawer();
     else if (now.state !== last?.state || now.resumeId !== last?.resumeId || now.note !== last?.note || now.parked !== last?.parked ||
         now.needs?.length !== last?.needs?.length || now.letterOverride !== last?.letterOverride || now.descriptionOverride !== last?.descriptionOverride ||
+        now.cv?.at !== last?.cv?.at || now.cv?.ok !== last?.cv?.ok || now.cv?.off !== last?.cv?.off ||
         previous.stopped !== person.stopped || previous.settingsRevision !== person.settingsRevision) openJob(now.id,false);
   }
 }

@@ -80,7 +80,7 @@ const Extension = (() => {
       case 'list': return some ? 'multi' : 'text';
       case 'buttons': case 'select': case 'radio': case 'combo':
       case 'pick': return some ? 'choice' : need.kind === 'buttons' ? 'yesno' : 'text';
-      default: return {email:'email',tel:'phone',date:'date',number:'number'}[need.type] || 'text';
+      default: return {email:'email',tel:'phone',date:'date',number:'number',month:'month'}[need.type] || 'text';
     }
   };
   const isResume = need => /\b(?:r[eé]sum[eé]|cv|curriculum vitae)\b/i.test(`${need.label} ${need.hint || ''}`);
@@ -179,6 +179,12 @@ const Extension = (() => {
   async function answers(person, job, message) {
     const result = Bridge.reply(person,job,Bridge.checked(message.fields));
     const attached = await Bridge.files(person,job,result.files);
+    // Remember which résumé this employer gets.
+    if (attached.sent && attached.sent.key !== job.sent?.key) await Desk.change(person.id,saved => {
+      const item = saved.jobs.find(entry => entry.id === job.id);
+      if (!item || item.attempt !== job.attempt) return false;
+      item.sent = attached.sent;
+    });
     const files = await Promise.all(attached.out.map(async ({bytes,...file}) => ({...file,data:await ApplicationKit.readFile(new Blob([bytes]),AbortSignal.timeout(20000))})));
     return {fills:result.fills,left:[...result.left,...attached.missing],files};
   }
@@ -190,9 +196,11 @@ const Extension = (() => {
     if (!job) return {stale:true};
     heard.set(run.attempt,Date.now());
     // Stop holds a form that was already open. It carries on after Resume.
-    if (person.stopped && ['answers','password'].includes(what)) return {away:true,stopped:true};
+    if (person.stopped && ['answers','password','history'].includes(what)) return {away:true,stopped:true};
     switch (what) {
       case 'answers': return answers(person,job,message);
+      // Asked for only by a form that takes past jobs or schools one by one.
+      case 'history': return {history:WorkHistory.entries(person)};
       case 'gate': return edit(run,gate);
       case 'password': return password(person,job,message.origin);
       case 'account':

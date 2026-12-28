@@ -74,7 +74,7 @@ const ApplicantSetup = (() => {
           <p class="muted">Any other question is asked once, the first time an employer needs it. Never save verification codes or identity numbers as answers.</p>
         </section>
         <section class="card"><div class="setup-step">4 · Applying</div><h2>How AutoApply applies</h2>
-          <div class="checks">${automationChecks(person,['oneClick','autoSubmit'],true)}</div>
+          <div class="checks">${automationChecks(person,['oneClick','autoSubmit','tailor','checkResume'],true)}</div>
           <h2>New employer accounts</h2>
           <p class="muted">Some employers need an account. AutoApply fills their sign-up page with your application email and this password.</p>
           <div class="form"><label class="f"><span>Password for employer accounts</span><input type="password" name="employerPassword" maxlength="72" autocomplete="new-password" placeholder="Not saved"><small id="vaultState">Leave blank to keep it unchanged.</small></label></div>
@@ -122,9 +122,11 @@ const ApplicantSetup = (() => {
         const parsed = await ProfileReader.suggest(chosen);
         if (sequence !== reading || !v.isConnected) return;
         const count = fillGaps(form,parsed.profile);
+        const employers = [...new Set((parsed.history?.work || []).map(job=>job.company.replace(/[,;]+/g,' ').trim()).filter(Boolean))].join(', ');
+        if (!form.elements.pastEmployers.value.trim() && employers.length < 300) form.elements.pastEmployers.value = employers;
         file = chosen;
         resume = {id:Desk.key(),name:file.name,size:file.size,isDefault:true,
-          skills:Array.isArray(parsed.profile.skills) ? parsed.profile.skills.slice(0,60) : []};
+          text:parsed.text || '',skills:Array.isArray(parsed.profile.skills) ? parsed.profile.skills.slice(0,60) : []};
         $('#setupTargets',v).value = parsed.targetTitles.join(', ');
         $('#setupTargetsField',v).hidden = false;
         report.textContent = count ? 'Missing fields were suggested from the résumé. Please check them below.' : 'Résumé is ready to save. Check your details below.';
@@ -148,6 +150,7 @@ const ApplicantSetup = (() => {
       profile.screening = savedScreening({screening:{countryCode,authorized:values.get('authorized'),
         sponsorship:values.get('sponsorship'),relocation:values.get('relocation'),onsite:values.get('onsite'),over18:values.get('over18'),
         consent:values.has('consent') ? 'agree' : '',eeo:values.has('eeo') ? 'decline' : '',pastEmployers:values.get('pastEmployers')}});
+      const tailor = values.has('tailor'), checkResume = values.has('checkResume');
       const oneClick = values.has('oneClick');
       const autoSubmit = values.has('autoSubmit');
       const savedFile = file;
@@ -160,6 +163,8 @@ const ApplicantSetup = (() => {
           current.setupDone = true;
           current.oneClick = oneClick;
           current.autoSubmit = autoSubmit;
+          Object.assign(current,{tailor,checkResume});
+          ownFiles(current);
           if (!oneClick) current.autopilot = false;
           if (next && savedFile) {
             current.resumes.push(next);
@@ -169,6 +174,13 @@ const ApplicantSetup = (() => {
         },!!savedFile,revision);
         if (password.value) await Vault.save(password.value);
         if (!v.isConnected || owner !== S.userId) return;
+        // One look at what the résumé says, then every job gets its own version.
+        if (tailor && WorkHistory.pending(S.user)) {
+          S.historyFrom = next?.id || null;
+          visit('history');
+          toast('Saved. One last check.');
+          return;
+        }
         toast('Saved. You’re ready to apply.');
         visit('jobs');
       } catch (error) {fail(error);saveButton.disabled = false;}

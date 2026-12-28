@@ -79,7 +79,12 @@ const ApplicationKit = (() => {
   }
   /** Jobs that need one press: sent from here, or on the employer's page by the extension. */
   const oneClick = item => !!direct(item) || typeof Extension !== 'undefined' && Extension.covers(item);
+  /** The file to attach: the one made for this job once the applicant allows it, otherwise a saved one. */
   function chooseResume(person, listing) {
+    const own = person.tailor !== false && !listing.cv?.off && listing.cv;
+    return own?.ok && own.key ? {id:own.key,name:own.name,size:own.size,tailored:true} : savedResume(person,listing);
+  }
+  function savedResume(person, listing) {
     const selected = person.resumes.find(item => item.id === listing.resumeId);
     if (selected) return selected;
     const targeted = person.resumes.map(item => ({item, hit:JobSearch.evidence(listing,
@@ -102,7 +107,7 @@ const ApplicationKit = (() => {
     };
   }
   function letter(person, item) {
-    return item.letterOverride || ApplicationMaterials.letter({profile:person.profile,contact:fields(person),item,resume:chooseResume(person,item)});
+    return item.letterOverride || ApplicationMaterials.letter({profile:person.profile,contact:fields(person),item,resume:savedResume(person,item)});
   }
   const {sensitive,key:answerKey} = ApplicationMaterials;
   function known(person, label, item) {
@@ -197,26 +202,43 @@ const ApplicationKit = (() => {
     }
     return {};
   }
+  // One worker reads descriptions one after another, so the index is opened once and not for every job.
+  let reader = null;
+  let idle;
+  let line = Promise.resolve();
   function indexedDetails(item,signal) {
     if (!item.detailRef || !item.catalog) return Promise.resolve({});
+    const next = line.then(() => readIndexed(item,signal));
+    line = next.catch(() => {});
+    return next;
+  }
+  function readIndexed(item,signal) {
     return new Promise(resolve => {
-      let worker;
       let timer;
       function end(value) {
         clearTimeout(timer);
-        worker?.terminate();
         signal.removeEventListener('abort',stop);
+        if (reader) reader.onmessage = reader.onerror = null;
+        idle = setTimeout(() => {
+          reader?.terminate();
+          reader = null;
+        },45000);
         resolve(listingDescription(value,'Public job index'));
       }
-      const stop = () => end('');
-      if (signal.aborted) return stop();
+      const stop = () => {
+        reader?.terminate();
+        reader = null;
+        end('');
+      };
+      clearTimeout(idle);
+      if (signal.aborted) return end('');
       try {
-        worker = new Worker('./career-index-v1.js?v=7');
+        reader ||= new Worker('./career-index-v1.js?v=8');
         signal.addEventListener('abort',stop,{once:true});
-        worker.onmessage = event => end(event.data.description);
-        worker.onerror = stop;
-        timer = setTimeout(stop,10000);
-        worker.postMessage({detail:{source:item.catalog,url:item.url,detailRef:item.detailRef}});
+        reader.onmessage = event => end(event.data.description);
+        reader.onerror = stop;
+        timer = setTimeout(stop,12000);
+        reader.postMessage({detail:{source:item.catalog,url:item.url,detailRef:item.detailRef}});
       } catch { stop(); }
     });
   }
@@ -227,6 +249,14 @@ const ApplicationKit = (() => {
     if (indexed.description) return indexed;
     if (direct(item)?.ats && !provider(item.url).endpoint) return DirectApply.describe(item,signal).catch(()=>({}));
     return ['greenhouse','lever','ashby'].includes(provider(item.url).ats) ? publishedDetails(item,signal).catch(()=>({})) : {};
+  }
+  /** The same text from boards that answer for one job with a few kilobytes. Nothing from the large index. */
+  async function glance(raw,signal) {
+    const item = job(raw);
+    if (['greenhouse','lever'].includes(provider(item.url).ats)) return publishedDetails(item,signal).catch(()=>({}));
+    const ref = direct(item);
+    // Manatal answers for one job only when its number is known.
+    return ref?.ats === 'recruitee' || ref?.ats === 'manatal' && item.directId ? DirectApply.describe(item,signal).catch(()=>({})) : {};
   }
   // https://docs.worklittle.com/business/api/public-job-board
   // Only an exact public board URL can select this adapter. Never use a listing's
@@ -301,7 +331,7 @@ const ApplicationKit = (() => {
   async function prepare(person,item,signal) {
     const ref = provider(item.url);
     const resume = chooseResume(person,item);
-    const common = {resumeId:resume?.id || item.resumeId || '',preparedAt:Date.now(),spec:null,questions:[]};
+    const common = {resumeId:savedResume(person,item)?.id || item.resumeId || '',preparedAt:Date.now(),spec:null,questions:[]};
     if (FreshJobs.inspect(item).freshness.closed) return {...common, state:'closed',note:'The listing has closed.'};
     if (!ref.endpoint && direct(item)) return DirectApply.prepare(person,item,signal);
     if (ref.endpoint) {
@@ -375,6 +405,6 @@ const ApplicationKit = (() => {
     if (response.status === 400 && code === 'duplicate_application') return {state:'check',note:'The employer reports an existing application. Verify before taking any other action.'};
     throw new Error('No reliable receipt. Check the employer before trying again.');
   }
-  return {job, safeLink, provider, direct, oneClick, readFile, fields, chooseResume, known, sensitive, letter, employerUrl, hint,
-    assess, prepare, describe, payload, sendApproved};
+  return {job, safeLink, provider, direct, oneClick, readFile, fields, chooseResume, savedResume, known, sensitive, letter, employerUrl, hint,
+    assess, prepare, describe, glance, payload, sendApproved};
 })();

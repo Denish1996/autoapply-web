@@ -6,7 +6,7 @@
 // The browser extension carries the same file and passes a kit: it then gets the form
 // tools back and decides itself what to do with them.
 function AutoApplyEngine(bridge, kit) {
-  const VERSION = 2;
+  const VERSION = 3;
   if (!kit && window.__autoApplyButton) return window.__autoApplyButton();
   const home = kit ? '' : new URL(bridge).origin;
   const doc = document;
@@ -97,7 +97,9 @@ function AutoApplyEngine(bridge, kit) {
         /^(?:enter )?(?:the |your )?(?:\d[- ](?:digit|character) )?(?:security|verification|confirmation|one[- ]time|access) (?:pass)?code\b/i.test(ownLabel(el) || tidy(el.placeholder))));
   }
   const DATES = ['Month','Day','Year'];
-  function scan() {
+  /** Every field on the page. Fields of past jobs and schools carry the name of their entry. */
+  const scan = () => named(fields());
+  function fields() {
     const all = finder();
     const found = [];
     const used = new Set(kit ? codeBoxes() : []);
@@ -109,11 +111,12 @@ function AutoApplyEngine(bridge, kit) {
     // Yes / No pairs drawn as buttons.
     for (const button of all('button')) {
       if (used.has(button) || !/^(?:yes|no)$/i.test(tidy(button.textContent)) || !visible(button)) continue;
-      const pair = [...button.parentElement.children].filter(el => el.nodeName === 'BUTTON' && /^(?:yes|no)$/i.test(tidy(el.textContent)));
+      const near = button.parentNode;
+      const pair = [...near.children].filter(el => el.nodeName === 'BUTTON' && /^(?:yes|no)$/i.test(tidy(el.textContent)));
       if (pair.length !== 2) continue;
-      const parts = [...button.parentElement.querySelectorAll(CONTROL)];
+      const parts = [...near.querySelectorAll(CONTROL)];
       [...pair,...parts].forEach(el => used.add(el));
-      const label = around(button.parentElement,new Set([...pair,...parts]));
+      const label = around(up(button),new Set([...pair,...parts]));
       add({kind:'buttons',el:pair[0],items:pair,label,required:needed(pair[0],label),
         options:pair.map(el => tidy(el.textContent)),
         done:pair.some(el => /true/.test(`${el.getAttribute('aria-pressed')}${el.getAttribute('aria-checked')}`) || /active|selected/i.test(el.className))});
@@ -135,12 +138,12 @@ function AutoApplyEngine(bridge, kit) {
       if (items.length < 2) {
         // One tick box on its own is usually a consent.
         const box = items[0];
-        if (box.type !== 'checkbox' || !(box.labels?.[0] || box.parentElement)?.getClientRects().length) continue;
+        if (box.type !== 'checkbox' || !(box.labels?.[0] || up(box))?.getClientRects().length) continue;
         const label = ownLabel(box) || around(up(box),new Set([box]));
         add({kind:'agree',el:box,items,label,required:needed(box,label),options:[label.slice(0,160)],done:box.checked});
         continue;
       }
-      const holders = items.map(el => el.labels?.[0] || (el.nodeName === 'INPUT' ? el.parentElement : el));
+      const holders = items.map(el => el.labels?.[0] || (el.nodeName === 'INPUT' ? up(el) : el));
       if (!holders.some(el => el.getClientRects().length)) continue;
       const label = groupLabel(items,holders);
       add({kind:items[0].type === 'checkbox' ? 'list' : 'radio',el:items[0],items,label,
@@ -155,8 +158,7 @@ function AutoApplyEngine(bridge, kit) {
       const own = parts.filter(Boolean);
       own.forEach(el => used.add(el));
       const label = (own[0].labels?.length ? ownLabel(own[0]) : '') || around(up(box),new Set(own)).replace(/(?:[\s/.-]*\/)+\s*$/,'');
-      if (!parts[1]) continue;
-      add({kind:'text',type:'date',el:own[0],parts,label,hint:'',placeholder:'',autocomplete:'',max:0,
+      add({kind:'text',type:parts[1] ? 'date' : parts[0] ? 'month' : 'year',el:own[0],parts,label,hint:'',placeholder:'',autocomplete:'',max:0,
         required:own.some(el => needed(el,label)),done:own.every(el => tidy(el.value))});
     }
     for (const el of all(CONTROL)) {
@@ -189,10 +191,10 @@ function AutoApplyEngine(bridge, kit) {
         const value = tidy(el.textContent);
         add({...base,kind:'pick',label:ownLabel(el).replace(value,'') || around(up(el),new Set([el])),done:!!value && !/^(?:select|choose|please)/i.test(value)});
       } else if (el.matches('[data-automation-id=searchBox]')) {
-        const shell = el.closest('[data-automation-id^=formField],[data-automation-id=multiSelectContainer]') || el.parentElement;
+        const shell = el.closest('[data-automation-id^=formField],[data-automation-id=multiSelectContainer]') || up(el);
         add({...base,kind:'combo',search:true,done:!!shell.querySelector('[data-automation-id=selectedItem]')});
       } else if (el.getAttribute('role') === 'combobox' || el.getAttribute('aria-autocomplete') === 'list' || el.matches('.location-input')) {
-        const shell = el.closest('[class*="control"]') || el.parentElement;
+        const shell = el.closest('[class*="control"]') || up(el);
         const shown = shell?.querySelector('[class*="single-value"],[class*="singleValue"],[class*="multi-value"],[class*="multiValue"]');
         add({...base,kind:'combo',done:!!shown || !!tidy(el.value)});
       } else {
@@ -200,7 +202,7 @@ function AutoApplyEngine(bridge, kit) {
         add({...base,kind:el.nodeName === 'TEXTAREA' ? 'textarea' : 'text',type,done:!!value && !/^\+\d{0,3}$/.test(value)});
       }
     }
-    return found.slice(0,150);
+    return found.slice(0,240);
   }
 
   // ---- filling ----
@@ -229,12 +231,41 @@ function AutoApplyEngine(bridge, kit) {
       el.dispatchEvent(new Kind(name,{bubbles:true,cancelable:true,composed:true,view:window,button:0}));
     }
   }
+  function click(el) {
+    if (/^(?:BUTTON|A|INPUT)$/.test(el.nodeName)) el.click();
+    else press(el);
+  }
+  /** Boxes that shape what is typed, like dates, want one key at a time. */
+  async function keyIn(el, value) {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
+    if (el.value) write(el,'');
+    for (let at = 0; at < value.length && !stopped;) {
+      const now = el.value;
+      // The box put in a separator of its own.
+      if (now.length > at && value.startsWith(now)) {
+        at = now.length;
+        continue;
+      }
+      const key = value[at++];
+      const send = name => el.dispatchEvent(new KeyboardEvent(name,{key,bubbles:true,cancelable:true,composed:true}));
+      send('keydown');
+      send('keypress');
+      set.call(el,now + key);
+      el.dispatchEvent(new InputEvent('input',{bubbles:true,composed:true,inputType:'insertText',data:key}));
+      send('keyup');
+      await wait(12);
+    }
+    fire(el,'change');
+  }
+  const DATED = /\b(?:mm|dd|yyyy)\b\s*[/.-]\s*(?:mm|dd|yyyy)\b/i;
   function match(options, wants) {
     const list = options.map(plain);
     // A partial match counts only when one option fits and does not say the opposite.
-    const only = test => {
+    const less = /\b(?:some|high school|(?<!post )secondary|incomplete)\b/;
+    const only = (test,wanted) => {
       const hits = list.flatMap((text,i) => text && test(text) ? [i] : []);
-      return hits.length === 1 && !/\b(?:not|other than|except|excluding|without)\b/.test(list[hits[0]]) ? hits[0] : -1;
+      const text = list[hits[0]];
+      return hits.length === 1 && !/\b(?:not|other than|except|excluding|without)\b/.test(text) && (less.test(wanted) || !less.test(text)) ? hits[0] : -1;
     };
     const yesNo = first => {
       const hits = list.flatMap((text,i) => text.split(' ')[0] === first ? [i] : []);
@@ -248,9 +279,9 @@ function AutoApplyEngine(bridge, kit) {
         if (first >= 0) return first;
         continue;
       }
-      const start = only(text => text.startsWith(`${wanted} `));
+      const start = only(text => text.startsWith(`${wanted} `),wanted);
       if (start >= 0) return start;
-      const inside = wanted.length > 3 ? only(text => ` ${text} `.includes(` ${wanted} `)) : -1;
+      const inside = wanted.length > 3 ? only(text => ` ${text} `.includes(` ${wanted} `),wanted) : -1;
       if (inside >= 0) return inside;
     }
     return -1;
@@ -298,7 +329,7 @@ function AutoApplyEngine(bridge, kit) {
       await wait(160);
       if (!entry.search) return true;
       // Some lists open a second list under the first choice. One entry there is no question.
-      const shell = el.closest('[data-automation-id^=formField],[data-automation-id=multiSelectContainer]') || el.parentElement;
+      const shell = el.closest('[data-automation-id^=formField],[data-automation-id=multiSelectContainer]') || up(el);
       const settled = () => !!shell.querySelector('[data-automation-id=selectedItem]');
       await until(settled,500);
       const inner = settled() ? [] : openOptions(el).filter(option => tidy(option.textContent) !== text);
@@ -370,14 +401,15 @@ function AutoApplyEngine(bridge, kit) {
       return picked > 0;
     }
     if (entry.parts) {
-      const [year,month,day] = String(answer.value).split('-');
-      if (!day) return false;
-      [month,day,year].forEach((value,i) => {
-        enter(entry.parts[i]);
-        write(entry.parts[i],value);
-        leave(entry.parts[i]);
+      const values = dated(answer.value);
+      if (entry.parts.some((el,i) => el && !values[i])) return false;
+      entry.parts.forEach((el,i) => {
+        if (!el) return;
+        enter(el);
+        write(el,values[i]);
+        leave(el);
       });
-      return entry.parts.every(el => tidy(el.value));
+      return entry.parts.every(el => !el || tidy(el.value));
     }
     if (entry.kind === 'list' && answer.all) {
       for (const wanted of answer.wants) {
@@ -402,9 +434,362 @@ function AutoApplyEngine(bridge, kit) {
       return true;
     }
     enter(entry.el);
-    write(entry.el,answer.value);
+    const typedIn = entry.kind === 'text' && ['','text','tel'].includes(entry.type) && DATED.test(entry.placeholder);
+    if (typedIn) await keyIn(entry.el,answer.value);
+    else write(entry.el,answer.value);
     leave(entry.el);
     return !!tidy(entry.el.value);
+  }
+
+  const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+  /** Month, day and year out of "2021-03-09", "2021-03", "03/2021", "March 2021" or "2021". */
+  function dated(value) {
+    const text = tidy(value);
+    const [,year,month,day] = /^(\d{4})(?:-(\d{1,2}))?(?:-(\d{1,2}))?$/.exec(text) || [];
+    const [,word,after] = /^([a-z]{3,9})\.?,?\s+(\d{4})$/i.exec(text) || [];
+    const named = word ? MONTHS.findIndex(name => name.toLowerCase().startsWith(word.toLowerCase().slice(0,3))) + 1 : 0;
+    const [,first,second] = /^(\d{1,2})\s*[/.-]\s*(\d{4})$/.exec(text) || [];
+    const two = part => part ? String(part).padStart(2,'0') : '';
+    return year ? [two(month),two(day),year] : named ? [two(named),'',after] : [two(first),'',second || ''];
+  }
+
+  // ---- past jobs and schools, one entry at a time ----
+  const bare = text => plain(tidy(text).replace(/\((?:optional|required|if (?:any|applicable))\)/gi,' '));
+  const WORK = /\b(?:work|employment|professional|job|career) (?:experience|history)\b|^(?:(?:my|your|previous|past|relevant) )*(?:experiences?|employment)\b/;
+  const STUDY = /\beducation(?:al)?\b/;
+  const ADD = /^(?:\+ ?)?(?:add|new)(?: (?:another|more|a|an|your|new|work|job|employment|professional|experience|education|school|degree|position|history|entry|item|row|institution))*$/;
+  const KEEP = /^(?:save|done|ok|update|add)(?: (?:experience|education|entry|job|school|changes|and close))?$/;
+  const LEAVE = /^(?:cancel|discard|close)\b/;
+  const PLACE = /^(?:(?:job|office|company|work|school) )?(?:location|city)$/;
+  const ABOUT = /^(?:(?:role|job|position|work|key|main|your) )*(?:description|responsibilities|duties|summary|details|achievements)\b/;
+  const ROLES = {
+    work:[['firm',/^(?:(?:name of )?(?:the )?(?:company|employer|organi[sz]ation|business))(?:(?: or)? (?:name|company|employer|organi[sz]ation))*$/],
+      ['title',/^(?:(?:job|position|role) )?(?:title|role|position)(?: title| name| held)?$/],
+      ['now',/\b(?:currently|still) (?:work|employed)|\bcurrent (?:role|position|job|employer)\b|\bi work here\b|^(?:to )?(?:current|present)$/],['place',PLACE],['text',ABOUT]],
+    school:[['school',/^(?:name of )?(?:school|university|college|institution)\b(?!.*\b(?:location|city|type|country|state|address|phone|website)\b)/],
+      ['degree',/^(?:degree|qualification|education level|level of education)\b/],['field',/^(?:fields?(?: s)? of study|discipline|major|area of study|program|speciali[sz]ation|course of study)\b/],
+      ['now',/\b(?:currently|still) (?:attend|study|enrolled)|\bcurrent(?:ly)? (?:student|school|enrolled)\b|^(?:to )?(?:current|present)$/],['place',PLACE],['text',/^(?:description|notes|activities)\b/],['grade',/\b(?:gpa|grade average|overall result)\b/]]
+  };
+  const PART = '^(?:(?:education|employment|work|job|school) )?';
+  const SPAN = [['from',new RegExp(`${PART}(?:from|start(?:ed|ing)?|date (?:from|started)|first year)\\b`)],['to',new RegExp(`${PART}(?:to|end(?:ed|ing)?|date (?:to|ended)|until|last year|graduat\\w+|completion|expected graduation|year of graduation)\\b`)]];
+  // Fields that belong to an entry but are the applicant's to answer.
+  const EXTRA = /^(?:industry|country|state|province|region|department|supervisor|manager|minor|honou?rs|reasons? for leaving|hours per week|(?:employment|job|contract) type|(?:company|employer|supervisor|school) (?:phone|address|website|city|country|state)|(?:may|can) we contact|did you graduate|graduated)\b/;
+  // What AutoApply sent for these sections, which entry belongs to which job, and what is done.
+  let past = null;
+  const owners = new WeakMap();
+  const handled = new WeakSet();
+  const filed = new Set();
+  /** Is this element inside that one? Also when web components are in between. */
+  function holds(node, el) {
+    for (let at = el; at; at = at.getRootNode().host) if (node.contains(at)) return true;
+    return false;
+  }
+  /** Reading order, also between fields that each sit in a web component of their own. */
+  function order(a, b) {
+    const chain = el => {
+      const out = [el];
+      for (let host = el.getRootNode().host; host; host = host.getRootNode().host) out.unshift(host);
+      return out;
+    };
+    const [x,y] = [chain(a),chain(b)];
+    let i = 0;
+    while (x[i] === y[i] && i < x.length - 1 && i < y.length - 1) i++;
+    return x[i] === y[i] ? x.length - y.length : x[i].compareDocumentPosition(y[i]) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1;
+  }
+  const holders = 'text,textarea,select,combo,pick'.split(',');
+  function roleOf(entry, type) {
+    if (entry.kind === 'file') return '';
+    const label = bare(entry.base ?? entry.label).replace(/\b\d{1,2}\b/g,'').replace(/ {2,}/g,' ').trim();
+    const own = ROLES[type].find(([,test]) => test.test(label))?.[0];
+    // "Current employer" is a question of its own when it wants a name rather than a tick.
+    if (own === 'now') return ['text','textarea'].includes(entry.kind) ? '' : own;
+    if (own) return holders.includes(entry.kind) ? own : '';
+    const side = SPAN.find(([,test]) => test.test(label))?.[0];
+    if (!side) return EXTRA.test(label) ? `x ${label}` : '';
+    if (!holders.includes(entry.kind)) return '';
+    const offers = entry.options || [];
+    const month = /\bmonth\b/.test(label) || /^mm?$/i.test(entry.placeholder) || offers.some(text => /^jan(?:uary)?$/i.test(text));
+    const year = /\byear\b/.test(label) || /^y{2,4}$/i.test(entry.placeholder) || offers.length > 5 && offers.every(text => /^\d{4}$/.test(text));
+    return `${side}${month === year ? '' : month ? 'Month' : 'Year'}`;
+  }
+  const sorted = entries => [...entries].sort((a,b) => order(a.el,b.el));
+  /** The entries of one kind that are open on the page, and the part of the page that holds them. */
+  function rowsOf(list, type) {
+    const anchor = list.find(entry => roleOf(entry,type) === (type === 'work' ? 'firm' : 'school'));
+    let root = null;
+    if (anchor) for (let node = up(anchor.el); node && node !== doc.documentElement; node = up(node)) {
+      const inside = list.filter(entry => holds(node,entry.el));
+      const roles = inside.map(entry => roleOf(entry,type));
+      // The widest part of the page that holds nothing but this kind of field.
+      if (roles.some(role => !role)) break;
+      if (type === 'work' ? roles.includes('title') && roles.some(role => /^(?:from|now)/.test(role)) : roles.some(role => /^(?:degree|field)$/.test(role))) root = node;
+      if (node === doc.body) break;
+    }
+    const rows = [];
+    let lead = '';
+    if (root) for (const entry of list) {
+      if (!holds(root,entry.el)) continue;
+      const role = roleOf(entry,type);
+      if (!rows.length && role.startsWith('x ')) continue;
+      lead ||= role;
+      // An entry ends where its first field, an employer, a title or a school comes again.
+      if (!rows.length || rows.at(-1)[role] && [lead,'firm','title','school'].includes(role)) rows.push({});
+      const row = rows.at(-1);
+      let key = role;
+      while (row[key]) key += ' again';
+      row[key] = entry;
+    }
+    return {root,rows:rows.filter(row => type === 'work' ? row.firm || row.title : row.school || row.degree)};
+  }
+  /** The sections of a form that take jobs or schools one by one. */
+  function ledgers(entries = fields()) {
+    const list = sorted(entries);
+    const adding = finder()('button,a,[role=button]').filter(el => ADD.test(plain(el.getAttribute('aria-label'))) || ADD.test(plain(caption(el))) || ADD.test(plain(el.textContent)))
+      .filter(el => visible(el) && !el.disabled && el.getAttribute('aria-disabled') !== 'true');
+    /** What a button adds, by its own words or by the heading of its section. */
+    const about = el => {
+      const say = plain(`${el.getAttribute('aria-label') || ''} ${caption(el)}`);
+      if (/\b(?:work|employment|experience)\b/.test(say)) return 'work';
+      if (/\b(?:education|school|degree)\b/.test(say)) return 'school';
+      for (let node = up(el), step = 0; node && node !== doc.body && step < 7; node = up(node), step++) {
+        const head = plain(words(node)).slice(0,90);
+        if (!head) continue;
+        const [job,study] = [WORK.test(head),STUDY.test(head)];
+        return job === study ? '' : job ? 'work' : 'school';
+      }
+      return '';
+    };
+    return ['work','school'].flatMap(type => {
+      const {root,rows} = rowsOf(list,type);
+      const add = adding.find(el => root && holds(root,el)) || adding.find(el => about(el) === type) || null;
+      /** Everything the section says, with the entries it already keeps. */
+      const text = () => {
+        let area = add;
+        for (let node = up(add), step = 0; node && node !== doc.body && node.nodeName !== 'FORM' && step < 6; node = up(node), step++) {
+          if (adding.some(el => el !== add && holds(node,el))) break;
+          area = node;
+        }
+        return plain((area?.innerText || '').slice(0,20000));
+      };
+      return rows.length || add ? [{type,rows,add,text}] : [];
+    });
+  }
+  const partOf = type => (type === 'work' ? past?.work : past?.schools) || [];
+  const keysOf = (type, item) => (type === 'work' ? [item.company,item.title] : [item.school,item.degree]).filter(Boolean);
+  function nameOf(type, item) {
+    const say = own => {
+      const name = keysOf(type,own).reverse().join(', ');
+      return name.length > 90 ? name.slice(0,90).replace(/[\s,]+\S*$/,'') : name;
+    };
+    const name = say(item);
+    return item.from && partOf(type).filter(other => say(other) === name).length > 1 ? `${name}, ${item.from.slice(0,4)}` : name;
+  }
+  /** "Company" becomes "Company (Analyst, Example Bank)", so no answer lands in the wrong entry. */
+  function named(found) {
+    const list = found.some(entry => ['firm','school'].includes(roleOf(entry,'work')) || roleOf(entry,'school') === 'school') ? sorted(found) : [];
+    for (const type of list.length ? ['work','school'] : []) rowsOf(list,type).rows.forEach((row,i) => {
+      const cells = Object.values(row);
+      const name = cells.map(entry => owners.get(entry.el)).find(Boolean) || `${type === 'work' ? 'job' : 'school'} ${i + 1}`;
+      for (const entry of cells) Object.assign(entry,{part:type,row:i + 1},partOf(type).length ? {base:entry.label,label:`${entry.label.slice(0,500)} (${name})`} : {});
+    });
+    return found;
+  }
+  const said = entry => tidy(entry.parts ? entry.parts.map(el => el?.value).join(' ') : entry.kind === 'select' ? entry.el.selectedOptions[0]?.textContent : entry.kind === 'pick' ? entry.el.textContent :
+    entry.kind === 'combo' ? `${entry.el.value} ${(entry.el.closest('[class*="control"],[data-automation-id^=formField]') || up(entry.el)).textContent}` : entry.el.value);
+  /** How surely a text speaks of this job or school. Its employer or title has to be in there. */
+  function likeness(type, text, item) {
+    const hits = keysOf(type,item).filter(key => plain(key).length > 1 && ` ${text} `.includes(` ${plain(key)} `)).length;
+    return hits ? hits * 2 + (item.from && text.includes(item.from.slice(0,4)) ? 1 : 0) : 0;
+  }
+  /** A date the way this one field wants it, or nothing when it needs a month nobody saved. */
+  function moment(entry, role, value) {
+    const [month,,year] = dated(value);
+    if (!year) return null;
+    const own = (text, wants = [text]) => ({value:text,wants});
+    if (/Month$/.test(role)) return month ? own(MONTHS[month - 1],[MONTHS[month - 1],MONTHS[month - 1].slice(0,3),month,String(Number(month))]) : null;
+    if (/Year$/.test(role) || ['year','number'].includes(entry.type) || entry.max === 4) return own(year);
+    if (!month) return null;
+    if (entry.type === 'month' || entry.parts) return own(`${year}-${month}${entry.parts?.[1] ? '-01' : ''}`);
+    if (entry.type === 'date') return own(`${year}-${month}-01`);
+    const form = /\b(?:mm|dd|yyyy|yy)(?:\s*[/.-]\s*(?:mm|dd|yyyy|yy))+\b/.exec(`${entry.placeholder} ${entry.base ?? entry.label} ${entry.hint}`.toLowerCase())?.[0].replace(/\s/g,'') || 'mm/yyyy';
+    return own(form.replace('yyyy',year).replace('yy',year.slice(2)).replace('mm',month).replace('dd','01'));
+  }
+  /** What the applicant's job or school says in this field, or nothing. */
+  function valueOf(type, item, role, entry) {
+    const text = (value, ...others) => value ? {value,wants:[...new Set([value,...others].filter(Boolean))]} : null;
+    switch (role) {
+      case 'title': return text(item.title);
+      case 'firm': return text(item.company);
+      case 'school': return text(item.school,String(item.school || '').replace(/\s*\(.*?\)/g,'').split(/,| - | – | of applied arts/i)[0].trim(),'Other');
+      case 'degree': return item.degree ? {value:item.degree,wants:[...(item.levels || []),item.degree]} : null;
+      case 'field': return text(item.field);
+      case 'place': return text(item.location,item.location?.split(',')[0]);
+      case 'text': return text(item.text);
+      case 'now': return text(item.current ? 'Yes' : 'No');
+      default: return /^(?:from|to)/.test(role) ? moment(entry,role,item[role.startsWith('from') ? 'from' : 'to']) : null;
+    }
+  }
+  /** Fills one entry. cell(role) looks the field up again, because forms redraw while they are filled. */
+  async function fillEntry(cell, item, type) {
+    const main = type === 'work' ? ['title','firm'] : ['school','degree','field'];
+    for (const role of [...main,'place','now','from','fromMonth','fromYear','to','toMonth','toYear','text']) {
+      const entry = !stopped && cell(role);
+      const answer = entry && !entry.el.disabled && valueOf(type,item,role,entry);
+      if (!answer) continue;
+      if (role === 'now' && entry.kind === 'agree') {
+        // The end date comes or goes with this box.
+        if (entry.el.checked !== !!item.current) entry.el.click();
+        await wait(150);
+        continue;
+      }
+      if (entry.done && !differs(entry,answer)) continue;
+      const long = entry.max > 0 && ['text','textarea'].includes(entry.kind) && answer.value.length > entry.max;
+      if (long && entry.kind === 'text') continue;
+      try { await fill(entry,long ? {...answer,value:answer.value.slice(0,entry.max).replace(/\s+\S*$/,'')} : answer); }
+      catch { /* Asked for later when it is required. */ }
+      await wait(role === 'now' ? 150 : 40);
+    }
+  }
+  /** The buttons that belong to one entry, from the closest around it to the edge of its own box.
+      A box with any other field in it is the form, and its buttons are never touched here. */
+  function* buttonsOf(cells, test) {
+    const others = fields().map(entry => entry.el).filter(el => !cells.includes(el));
+    const buttons = finder()('button,input[type=button],[role=button]').filter(el => visible(el) && el.getAttribute('aria-disabled') !== 'true' && test.test(plain(caption(el))));
+    for (let node = up(cells[0]); node && node !== doc.body; node = up(node)) {
+      if (others.some(el => holds(node,el))) return;
+      if (cells.every(el => holds(node,el))) yield buttons.filter(el => holds(node,el));
+    }
+  }
+  /** Takes back an entry AutoApply added itself. False when the form has no button for it. */
+  async function dropEntry(row) {
+    const cells = Object.values(row).map(entry => entry.el);
+    for (const own of buttonsOf(cells,/^(?:cancel|discard|delete|remove)\b/)) {
+      if (!own.length) continue;
+      if (own.length > 1) return false;
+      click(own[0]);
+      return !!await until(() => !cells[0].isConnected || !visible(cells[0]),3000);
+    }
+    return false;
+  }
+  /** Small forms inside a form keep each entry with a button of their own. Pressed once.
+      True when it was kept, false when the form refused, null when there is no such button. */
+  async function keepEntry(row, add) {
+    const cells = Object.values(row).map(entry => entry.el);
+    for (const own of buttonsOf(cells,/./)) {
+      const save = own.find(el => el !== add && KEEP.test(plain(caption(el))) && cells.every(cell => order(cell,el) < 0));
+      if (!save) continue;
+      if (!own.some(el => LEAVE.test(plain(caption(el))))) return null;
+      click(save);
+      return !!await until(() => !cells[0].isConnected || !visible(cells[0]),6000);
+    }
+    return null;
+  }
+  /** Puts the applicant's jobs and schools into the form. Returns how many are in it.
+      help(entries) may answer what is still open in one of them. */
+  async function fillPast(history, help) {
+    past = history;
+    let count = 0;
+    for (const type of ['work','school']) {
+      const items = partOf(type);
+      const used = new Set();
+      const key = item => [type,...keysOf(type,item),item.from].join('|');
+      const area = () => ledgers().find(part => part.type === type);
+      const textOf = row => plain(Object.values(row).filter(entry => entry.done && holders.includes(entry.kind)).map(said).join(' '));
+      const gaps = row => Object.values(row).filter(entry => entry.required && !entry.done && !entry.el.disabled);
+      // What this form insists on, learned from the entries it shows.
+      const musts = new Map();
+      const learn = row => Object.entries(row).forEach(([role,entry]) => { if (entry.required) musts.set(role,entry); });
+      const fits = i => [...musts].every(([role,entry]) => role === 'now' || role.startsWith('to') && items[i].current || valueOf(type,items[i],role,entry));
+      const rest = () => items.map((item,i) => i).filter(i => !used.has(i) && !filed.has(key(items[i])));
+      /** The unused job an entry of the form speaks of. An empty one takes the newest. */
+      const best = row => {
+        const mine = Object.values(row).map(entry => owners.get(entry.el)).find(Boolean);
+        const own = mine ? items.findIndex((item,i) => !used.has(i) && nameOf(type,item) === mine) : -1;
+        const text = textOf(row);
+        if (own >= 0 || !text) return own >= 0 ? own : rest()[0] ?? -1;
+        return items.map((item,i) => ({i,score:used.has(i) ? 0 : likeness(type,text,item)})).filter(({score}) => score).sort((a,b) => b.score - a.score || a.i - b.i)[0]?.i ?? -1;
+      };
+      /** The next entry to look at. The ones that say something go first, so none is filled in twice. */
+      const open = part => {
+        const fresh = (part?.rows || []).map((row,i) => ({row,i})).filter(({row}) => !Object.values(row).some(entry => handled.has(entry.el)));
+        return (fresh.find(({row}) => textOf(row)) || fresh[0])?.i ?? -1;
+      };
+      // Entries from an earlier round count as unread again. They keep their own job.
+      if (items.length) area()?.rows.forEach(row => { if (textOf(row)) Object.values(row).forEach(entry => handled.delete(entry.el)); });
+      const loose = [];
+      let placed = 0, chosen = -1, last = false;
+      for (let turn = 0; items.length && turn < 60 && !stopped; turn++) {
+        const now = await until(area,turn ? 1500 : 100);
+        if (!now) break;
+        const at = open(now);
+        if (at >= 0) {
+          const row = now.rows[at];
+          const own = () => area()?.rows[at] || {};
+          const ours = chosen >= 0 && !textOf(row);
+          learn(row);
+          // An entry of our own is worth adding only when nothing in it has to be asked for.
+          let hit = ours ? chosen : best(row);
+          if (ours && !last && !fits(hit)) {
+            hit = rest().find(fits) ?? (placed ? -1 : hit);
+            last = hit >= 0 && !fits(hit);
+          }
+          chosen = -1;
+          if (hit < 0 && ours) {
+            await dropEntry(row);
+            break;
+          }
+          if (hit >= 0) {
+            used.add(hit);
+            const name = nameOf(type,items[hit]);
+            await fillEntry(role => {
+              const cells = own();
+              Object.values(cells).forEach(entry => owners.set(entry.el,name));
+              return cells[role];
+            },items[hit],type);
+            Object.values(own()).forEach(entry => owners.set(entry.el,name));
+            if (help && !stopped && gaps(own()).length) {
+              const blank = new Set(gaps(own()).map(entry => entry.el));
+              await help(scan().filter(entry => blank.has(entry.el)));
+            }
+            if (stopped) break;
+            if (ours && !last && gaps(own()).length && await dropEntry(own())) {
+              loose.push(hit);
+              continue;
+            }
+            const kept = gaps(own()).length ? null : await keepEntry(own(),area()?.add);
+            if (kept === false && ours && placed && await dropEntry(own())) continue;
+            placed++;
+            if (kept) {
+              filed.add(key(items[hit]));
+              await wait(200);
+              continue;
+            }
+          }
+          Object.values(area()?.rows[at] || row).forEach(entry => handled.add(entry.el));
+          continue;
+        }
+        const shown = now.add ? now.text() : '';
+        items.forEach((item,i) => {
+          if (used.has(i) || !filed.has(key(item)) && !(shown && likeness(type,shown,item) >= keysOf(type,item).length * 2)) return;
+          used.add(i);
+          placed++;
+        });
+        if (!now.add || last) break;
+        chosen = rest().find(fits) ?? -1;
+        if (chosen < 0 && !placed) {
+          // Nothing can go in as it is. Add the newest one and let AutoApply ask for the rest.
+          last = true;
+          chosen = [...loose,...rest()].sort((a,b) => a - b)[0] ?? -1;
+        }
+        if (chosen < 0) break;
+        now.add.scrollIntoView({block:'center'});
+        click(now.add);
+        if (!await until(() => open(area()) >= 0,4000)) break;
+        await wait(200);
+      }
+      count += placed;
+    }
+    return count;
   }
 
   // ---- moving on ----
@@ -415,8 +800,11 @@ function AutoApplyEngine(bridge, kit) {
   const ENTER = /^(?:sign in|log ?in)$/;
   // Workday lays a clear pane over some buttons. The pane is what a person really clicks.
   const PANE = '[data-automation-id=click_filter]';
-  const caption = el => tidy(el.nodeName === 'INPUT' ? el.value : el.getAttribute('aria-label') || el.textContent ||
-    (el.matches(PANE) ? el.parentElement.querySelector('button')?.textContent : ''));
+  const slotted = el => [...el.querySelectorAll('slot')].flatMap(slot => slot.assignedNodes({flatten:true})).map(item => item.textContent).join(' ');
+  const caption = el => tidy(el.nodeName === 'INPUT' ? el.value : el.getAttribute('aria-label') || tidy(el.textContent) || slotted(el) ||
+    (el.matches(PANE) ? el.parentElement?.querySelector('button')?.textContent : ''));
+  /** The words people see on a button. */
+  const face = el => tidy(el.value) || tidy(el.textContent) || slotted(el) || tidy(el.getAttribute('aria-label'));
   /** The one button after the form that does this. None when there is any doubt. */
   function control(test, entries) {
     const fields = entries.map(entry => entry.el).concat(passwords());
@@ -424,7 +812,7 @@ function AutoApplyEngine(bridge, kit) {
     const form = last?.closest('form');
     const hits = finder()(`button,input[type=submit],input[type=button],[role=button],${PANE}`).filter(el =>
       !el.disabled && el.getAttribute('aria-disabled') !== 'true' && visible(el) && test.test(plain(caption(el))) &&
-      !(el.matches('button') && el.parentElement.querySelector(PANE)) &&
+      !(el.matches('button') && el.parentElement?.querySelector(PANE)) &&
       (!last || form && (el.form === form || form.contains(el)) || last.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
     const own = form ? hits.filter(el => el.form === form || form.contains(el)) : [];
     const list = (own.length ? own : hits).filter((el,i,all) => !all.some(other => other !== el && el.contains(other)));
@@ -556,7 +944,7 @@ function AutoApplyEngine(bridge, kit) {
     delete window.__autoApplyButton;
   }
   function reveal(entry) {
-    const target = entry.items ? entry.el.parentElement : entry.kind === 'combo' ? entry.el.closest('[class*="control"]') || entry.el : entry.el;
+    const target = entry.items ? up(entry.el) : entry.kind === 'combo' ? entry.el.closest('[class*="control"]') || entry.el : entry.el;
     const area = exists(target) && target.getBoundingClientRect().width > 3 ? target : up(target);
     area.scrollIntoView({block:'center',behavior:'smooth'});
     const old = area.style.outline;
@@ -575,15 +963,17 @@ function AutoApplyEngine(bridge, kit) {
     const held = must.length ? '' : obstacle(now);
     const target = must.length || secret ? null : onward(now);
     waiting = must.length ? () => report(filled,reply,note) : null;
-    show(node('p',{},node('strong',{},`Filled ${filled} ${filled === 1 ? 'field' : 'fields'}${reply?.person ? ` as ${reply.person}` : ''}.`),
+    const history = reply?.past ? ` and ${reply.past} ${reply.past === 1 ? 'entry' : 'entries'} of your work history` : '';
+    show(node('p',{},node('strong',{},`Filled ${filled} ${filled === 1 ? 'field' : 'fields'}${history}${reply?.person ? ` as ${reply.person}` : ''}.`),
       ` ${must.length ? `${must.length} required ${must.length === 1 ? 'field needs' : 'fields need'} you:` : held && held !== 'missing' ? held : target ? 'Nothing required is missing.' : 'Check the form, then press the employer’s button.'}`),
       must.length ? node('ul',{},...must.map(entry => node('li',{},node('button',{click:() => reveal(entry)},entry.label.length > 120 ? `${entry.label.slice(0,117).replace(/\s+\S*$/,'')}…` : entry.label,
         notes.get(entry.label) === 'yours' ? node('small',{},' · only you should answer this') : '')))) : null,
       rest ? node('p',{},node('small',{},`${rest} optional ${rest === 1 ? 'field is' : 'fields are'} blank.`)) : null,
       secret ? node('p',{},node('small',{},reply?.secret === 'none' ? 'This page asks for a password. Save one under Application setup and AutoApply fills it in next time.' : 'This page asks for a password. Type the one you use here.')) : null,
       note ? node('p',{},node('small',{},note)) : null,
+      reply?.tip ? node('p',{},node('small',{},reply.tip)) : null,
       reply?.update ? node('p',{},node('small',{},'A newer button is available in AutoApply under Autofill button.')) : null,
-      row(target ? button(`Press “${tidy(target.value || target.textContent || target.getAttribute('aria-label')).slice(0,30)}”`,() => go(target),true) : null,
+      row(target ? button(`Press “${face(target).slice(0,30)}”`,() => go(target),true) : null,
         button(must.length ? 'Fill again' : 'Check again',run),button('I submitted it',() => submitted(),!must.length && !target)));
   }
   /** A short pause the applicant can stop, by the panel or by touching the page. */
@@ -609,7 +999,7 @@ function AutoApplyEngine(bridge, kit) {
       return !obstacle(now) && onward(now);
     },4000);
     if (!target) return false;
-    const label = tidy(target.value || target.textContent || target.getAttribute('aria-label')).slice(0,40);
+    const label = face(target).slice(0,40);
     if (!await countdown(label)) {
       stopped = false;
       report(filled,reply,'Stopped. Nothing was sent.');
@@ -629,8 +1019,7 @@ function AutoApplyEngine(bridge, kit) {
     seen = '';
     running = true;
     show(node('p',{},'Waiting for the employer’s page…'));
-    if (/^(?:BUTTON|INPUT)$/.test(target.nodeName)) target.click();
-    else press(target);
+    click(target);
     const outcome = await until(() => {
       const now = scan();
       if (thanked() && (!already || !now.length)) return 'sent';
@@ -646,7 +1035,7 @@ function AutoApplyEngine(bridge, kit) {
       if (thanked()) return finished();
       if (account) return show(node('p',{},'Account step done. If the employer emailed you a code or link, use it now, then continue here.'),row(button('Continue',run,true)));
       const final = control(SEND,[]);
-      return final ? show(node('p',{},'Last step. Look over the summary, then send it.'),row(button(`Press “${tidy(final.value || final.textContent).slice(0,30)}”`,() => go(final),true),button('I submitted it',() => submitted())))
+      return final ? show(node('p',{},'Last step. Look over the summary, then send it.'),row(button(`Press “${face(final).slice(0,30)}”`,() => go(final),true),button('I submitted it',() => submitted())))
         : show(node('p',{},'The form has closed. If the page says your application arrived, save it.'),row(button('Save and open next job',() => submitted(true),true),button('Check again',run)));
     }
     report(0,null,'The page has not moved on yet. Look for a highlighted field, a message or a security check.');
@@ -669,7 +1058,8 @@ function AutoApplyEngine(bridge, kit) {
       const entries = scan();
       const empty = entries.filter(entry => !entry.done);
       const secret = passwords().filter(el => !el.value);
-      if (!empty.length && !secret.length) {
+      const sections = ledgers(entries).length > 0;
+      if (!empty.length && !secret.length && (!sections || past)) {
         const frame = [...doc.querySelectorAll('iframe')].find(item => {
           try { return formHosts.test(new URL(item.src).hostname) && exists(item); }
           catch { return false; }
@@ -679,12 +1069,12 @@ function AutoApplyEngine(bridge, kit) {
         if (!entries.length && thanked()) return finished();
         const target = !obstacle(entries) && onward(entries);
         return show(node('p',{},obstacle(entries) || (entries.length ? 'Every field on this page already has an answer.' : target ? 'Nothing to fill in here.' : 'No form fields here yet. Open the application form, then press the AutoApply button again.')),
-          row(target ? button(`Press “${tidy(target.value || target.textContent || target.getAttribute('aria-label')).slice(0,30)}”`,() => go(target),true) : null,
+          row(target ? button(`Press “${face(target).slice(0,30)}”`,() => go(target),true) : null,
             button('Check again',run),button('I submitted it',() => submitted())));
       }
       show(node('p',{},'Getting your details from AutoApply…'));
-      const reply = await ask({type:'form',page:page(),passwords:secret.length > 2 ? 0 : secret.length,fields:empty.map(entry => ({kind:entry.kind === 'pick' ? 'combo' : entry.kind,type:entry.type || '',
-        label:entry.label,hint:entry.hint || '',placeholder:entry.placeholder || '',autocomplete:entry.autocomplete || '',max:entry.max || 0,
+      const reply = await ask({type:'form',page:page(),history:sections,passwords:secret.length > 2 ? 0 : secret.length,fields:empty.map(entry => ({kind:entry.kind === 'pick' ? 'combo' : entry.kind,type:entry.type || '',
+        label:entry.label,hint:entry.hint || '',placeholder:entry.placeholder || '',autocomplete:entry.autocomplete || '',max:entry.max || 0,part:entry.part || '',row:entry.row || 0,
         accept:entry.accept || '',required:!!entry.required,options:(entry.options || []).slice(0,60).map(text => text.slice(0,160))}))});
       if (reply.type !== 'answers') return show(node('p',{},reply.note || 'Nothing was filled.'),row(button('Try again',run,true)));
       await until(() => doc.hasFocus(),1200);
@@ -726,6 +1116,10 @@ function AutoApplyEngine(bridge, kit) {
         paint();
         await wait(40);
       }
+      if (reply.history && !stopped) {
+        show(node('p',{},'Filling in your past jobs and schools…'),row(button('Stop',() => { stopped = true; })));
+        reply.past = await fillPast(reply.history);
+      }
       if (secretWord && !stopped) for (const el of passwords()) {
         if (el.value) continue;
         write(el,secretWord);
@@ -763,7 +1157,7 @@ function AutoApplyEngine(bridge, kit) {
     }
   }
   // The extension brings its own steps and only borrows the tools.
-  if (kit) return {scan,fill,differs,attach,choices,match,passwords,codeBoxes,control,onward,obstacle,challenge,visible,finder,words,labelOf,
+  if (kit) return {scan,fill,ledgers,fillPast,expectPast:history => { past = history; },differs,attach,choices,match,passwords,codeBoxes,control,onward,obstacle,challenge,visible,finder,words,labelOf,
     write,press,enter,leave,until,wait,tidy,plain,caption,node,row,button,show,close,notes,formHosts,buttons:{SEND,NEXT,JOIN,ENTER},
     halt:value => { stopped = value; },halted:() => stopped,shown:() => panel};
   watcher = setInterval(() => {

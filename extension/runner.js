@@ -207,18 +207,40 @@
   // ---- filling ----
   const describe = entry => ({kind:entry.kind === 'pick' ? 'combo' : entry.kind,type:entry.type || '',label:entry.label,hint:entry.hint || '',
     placeholder:entry.placeholder || '',autocomplete:entry.autocomplete || '',max:entry.max || 0,accept:entry.accept || '',required:!!entry.required,
+    part:entry.part || '',row:entry.row || 0,
     options:(entry.options || []).slice(0,60).map(text => text.slice(0,160))});
   const keyOf = entry => `${entry.kind}|${entry.label}`;
   const same = old => entriesNow().find(item => item.el === old.el || !old.el.isConnected && keyOf(item) === keyOf(old));
   // What AutoApply put in, so a site's later guess from the résumé can be put right.
   const placed = new Map();
   const spoiled = () => entriesNow().filter(entry => entry.done && kit.differs(entry,placed.get(keyOf(entry))));
+  let past = null;
+  /** The applicant's jobs and schools, for a form that takes them one by one. Asked for only then. */
+  async function pastJobs() {
+    if (!kit.ledgers().length) return null;
+    if (!past) {
+      const reply = await site({what:'history'});
+      if (reply.stale) return null;
+      past = {work:reply.history?.work || [],schools:reply.history?.schools || []};
+      kit.expectPast(past);
+    }
+    return past.work.length || past.schools.length ? past : null;
+  }
+  /** An answer the applicant gave earlier for exactly this job or school. */
+  async function known(entries) {
+    const reply = await site({what:'answers',fields:entries.map(describe)});
+    for (const answer of reply.fills || []) {
+      const now = entries[answer.i] && same(entries[answer.i]);
+      if (now && !now.done) await kit.fill(now,answer).catch(() => {});
+    }
+    if (reply.fills?.length) await settle(200,1500);
+  }
   /** Fills what AutoApply can answer. Returns the questions it could not. */
-  async function fillAll() {
+  async function fillAll(only = () => true) {
     const tried = new Set();
     const options = new Map();
     for (let round = 0; round < 5 && !kit.halted(); round++) {
-      const open = entriesNow().filter(entry => !tried.has(keyOf(entry)) && (entry.done ? entry.kind === 'text' && contact(entry) : !settledFile(entry)));
+      const open = entriesNow().filter(only).filter(entry => !tried.has(keyOf(entry)) && (entry.done ? entry.kind === 'text' && contact(entry) : !settledFile(entry)));
       if (!open.length) break;
       open.forEach(entry => tried.add(keyOf(entry)));
       const reply = await site({what:'answers',fields:open.map(describe)});
@@ -250,7 +272,7 @@
       await settle(250,2500);
     }
     // A closed list gives no hint of its answers. Open it once and try again with them.
-    for (const entry of missing(entriesNow()).filter(entry => ['combo','pick'].includes(entry.kind))) {
+    for (const entry of missing(entriesNow().filter(only)).filter(entry => ['combo','pick'].includes(entry.kind))) {
       if (kit.halted()) break;
       const list = await kit.choices(entry).catch(() => []);
       if (!list.length) continue;
@@ -261,7 +283,7 @@
       if (reply.fills?.length && now && !now.done) await kit.fill(now,reply.fills[0]).catch(() => {});
       await settle(250,2000);
     }
-    return missing(entriesNow()).map(entry => ({...entry,options:options.get(keyOf(entry)) || entry.options || []}));
+    return missing(entriesNow().filter(only)).map(entry => ({...entry,options:options.get(keyOf(entry)) || entry.options || []}));
   }
   const need = (entry, wrong = false) => ({label:entry.label,kind:entry.kind,type:entry.type || '',options:(entry.options || []).slice(0,60).map(text => text.slice(0,160)),
     max:entry.max || 0,wrong,accept:entry.accept || '',hint:entry.hint || ''});
@@ -278,7 +300,10 @@
   // ---- the steps ----
   async function formStep() {
     status('Filling in the form…');
-    let open = await fillAll();
+    const history = await pastJobs();
+    if (over || kit.halted()) return;
+    // The fields of past jobs wait until the site has read the résumé.
+    let open = await fillAll(history ? entry => !entry.base : undefined);
     if (!open || kit.halted()) return;
     if (memory.attachedAt) {
       // Reading the résumé can take the site a few seconds, and it may change the form again.
@@ -286,7 +311,15 @@
       await kit.until(() => !reading(),20000);
       memory.attachedAt = 0;
       await settle();
-      if (missing(entriesNow()).length !== open.length) open = await fillAll();
+      if (!history && missing(entriesNow()).length !== open.length) open = await fillAll();
+      if (!open || kit.halted()) return;
+    }
+    if (history) {
+      status('Filling in your past jobs and schools…');
+      await kit.fillPast(history,known);
+      await settle();
+      if (kit.halted()) return;
+      open = await fillAll();
       if (!open || kit.halted()) return;
     }
     for (const entry of spoiled()) await kit.fill(entry,placed.get(keyOf(entry))).catch(() => {});

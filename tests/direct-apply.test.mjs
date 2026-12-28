@@ -8,7 +8,7 @@ const load = name => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8'
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status });
 const kit = fetch => runInNewContext([
   'country-index-v1.js', 'job-countries-v1.js', 'job-search-v1.js', 'application-materials.js', 'application-kit.js',
-  'form-answers.js', 'direct-apply.js', 'letter-file.js', 'bridge.js'
+  'form-answers.js', 'direct-apply.js', 'letter-file.js', 'resume-tailor.js', 'work-history.js', 'bridge.js'
 ].map(load).join('\n') + '\n({ApplicationKit,DirectApply,FormAnswers,Bridge})', {
   URL, AbortSignal, Date, FormData, Blob, fetch,
   Desk: { key: () => 'mock-key', file: async () => new File(['mock resume'], 'Casey.pdf', { type: 'application/pdf' }) }

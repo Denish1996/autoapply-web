@@ -101,6 +101,7 @@ const Desk = (() => {
           };
           if (erase) {
             for (const item of person.resumes) storage.remove(item.id);
+            for (const {cv,sent} of person.jobs) for (const kept of [cv?.key,sent?.key]) if (kept) storage.remove(kept);
             people.delete(id);
             saved = {id, erased:true};
           } else {
