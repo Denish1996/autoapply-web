@@ -152,7 +152,10 @@ const Jobs = (() => {
   }
   const change = (next, {redraw = true} = {}) => {
     Object.assign(S.feed,next);
-    ui.shown = 60;
+    // Other results start at the top again, with their first posting beside them.
+    Object.assign(ui,{shown:60,pick:null,auto:0});
+    if (phone()) window.scrollTo(0,0);
+    else $('.jobs-list')?.scrollTo(0,0);
     keep();
     if (redraw) {
       drawPills();
@@ -311,10 +314,24 @@ const Jobs = (() => {
     if (focused && !list.contains(document.activeElement)) list.querySelector(`[data-row="${focused}"] a`)?.focus({preventScroll:true});
     const rest = d.rows.length - shown.length;
     $('#feedFoot').innerHTML = rest > 0 ? `<button type="button" class="btn sm" data-more-rows>Show ${Math.min(60,rest)} more</button>` : d.more && !d.busy && d.rows.length ? '<button type="button" class="btn sm" data-expand-jobs>Search more employers</button>' : '';
-    const pane = $('#jobDetail');
-    if (!ui.pick && d.rows.length && !phone()) choose(d.rows[0]);
-    else if (!d.rows.length && !d.busy && !JobView.current(pane)) pane.innerHTML = '';
+    if (!phone()) beside(d);
     if (d.rows.length) Fits.fill(d.rows,() => { clearTimeout(ui.soon); ui.soon = setTimeout(() => { if (S.tab === 'jobs' && $('#feedList') && !Pop.opened()) paint(); },400); });
+  }
+  /** The first row is shown on the right until the applicant picks one. */
+  function beside(d) {
+    const pane = $('#jobDetail'), first = d.rows[0];
+    if (!ui.pick) {
+      if (first) {
+        choose(first);
+        ui.auto = Date.now();
+      } else if (!d.busy) JobView.clear(pane);
+      return;
+    }
+    // More employers are read for a while, so another row can come out on top. The posting
+    // follows until the applicant starts to read it.
+    if (d.busy || !first || Date.now() - ui.auto > 40000) return;
+    if (pane.scrollTop > 0 || pane.matches(':hover') || pane.contains(document.activeElement)) ui.auto = 0;
+    else if (ui.pick !== JobSearch.identity(first)) choose(first);
   }
   /** Other rows of the same kind, the best title matches first. */
   const similar = (job, rows = () => S.feedData?.rows || []) => () => {
@@ -331,6 +348,7 @@ const Jobs = (() => {
     const pane = $('#jobDetail');
     if (!pane) return;
     ui.pick = JobSearch.identity(job);
+    if (open) ui.auto = 0;
     for (const item of document.querySelectorAll('.job-row')) item.classList.toggle('on',JobSearch.identity(S.feedData.rows[Number(item.dataset.row)] || {}) === ui.pick);
     if (open && phone()) {
       pane.classList.add('open');
@@ -351,13 +369,12 @@ const Jobs = (() => {
       return;
     }
     $('#termIn').value = value;
-    ui.pick = null;
     change({query:value,everything:false,...(value ? {} : {sort:''})});
   }
   VIEWS.jobs = view => {
     if (S.feed?.uid !== S.userId) S.feed = load(S.user);
     const f = S.feed;
-    ui = {shown:60,pick:null,stale:false};
+    ui = {shown:60,pick:null,auto:0,stale:false};
     S.feedData = null;
     view.className = 'page full';
     view.innerHTML = `<div class="jobs"><h1 class="sr">Jobs</h1><div class="jobs-bar">

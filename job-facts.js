@@ -134,55 +134,121 @@ const JobFacts = (() => {
   const paysEnough = (found, least, per = 'YEAR') => !!found && yearly(found) >= least * (PER[per]?.[1] || 1);
 
   // ---- the text of a posting ----
+  // How employers name the parts. The first list with a match wins.
   const HEADS = [
-    ['nice',/^(?:nice[- ]to[- ]haves?|(?:preferred|desired|additional|ideal|bonus)(?: skills?| qualifications?| experience| requirements| points| criteria)+|(?:preferred|desired|bonus)$|what (?:will|would) (?:set you apart|make you stand out)|(?:it'?s )?(?:a )?(?:plus|bonus)(?: if.*)?|assets?|extra credit|even better(?: if.*)?|you might also have|preferences?)\b/i],
-    ['must',/^(?:(?:(?:minimum|basic|required|key|essential|core|job|position|technical|mandatory|general) )*(?:requirements?|qualifications?)|required (?:skills?|experience|education)|must[- ]haves?|who you are|what (?:we'?re|we are) looking for|what (?:we|you)'?(?:ll)? ?(?:need|require|bring)|what do you need to succeed|your (?:profile|background|experience|skills?|qualifications?|expertise)|you (?:have|bring|are|will have)|about you|skills? (?:and|&) (?:experience|qualifications?|abilities|requirements)|(?:the )?ideal candidate|experience(?: and (?:specialization|skills|education|qualifications))?|education(?: (?:and|&) experience| requirements?)?|knowledge(?:,? skills?.*)?|competenc(?:y|ies)|what you(?:'ll| will) (?:need|bring)|we(?:'re| are) looking for|eligibility|to be successful|skills?|credentials|certificat\w*|languages?|personal suitability|computer and technology knowledge|to qualify|profile)\b/i],
-    ['duties',/^(?:(?:(?:key|main|primary|essential|core|major|job|position|principal|general) )*(?:responsibilit\w*|accountabilit\w*|duties|functions|tasks)|what you(?:'ll| will) (?:do|be doing|work on|own|deliver|be responsible for)|what will you do|your (?:role|responsibilities|impact|mission|day|tasks|job|work)|the (?:role|job|opportunity|position|work)|about the (?:role|job|position|opportunity)|(?:job|position|role) (?:description|summary|overview|purpose|duties)|day[- ]to[- ]day|in this role|how you(?:'ll| will) (?:make an impact|contribute|spend your time)|overview|summary|purpose|you will|a day in the life|what you'?ll do|work setting)\b/i],
-    ['benefits',/^(?:(?:employee |our |additional |company )?(?:benefits?|perks?)|what we offer|why (?:join|work|you(?:'ll| will) love|us)|compensation|we offer|our offer|total rewards|what(?:'s| is) in it for you|what you(?:'ll| will)? (?:get|receive|love|enjoy)|what comes with|you(?:'ll| will)? get|pay|salary|rewards|health benefits|financial benefits|long term benefits|other benefits|we've got you covered)\b/i],
-    ['about',/^(?:about (?!you|the (?:role|job|position|opportunity))|who we are|our (?:company|story|mission|purpose|team|vision)|company (?:overview|description|profile)|(?:the )?company)\b/i],
-    ['skip',/^(?:equal (?:opportunity|employment)|eeo|diversity|inclusion|accommodat\w*|how to apply|privacy|disclaimer|additional information|next steps|the (?:interview )?process|interview process|application (?:process|instructions)|our (?:values|culture|commitment|locations?)|notice|please note|note|job (?:number|id|type|category|location)|location|schedule|important|legal|recruitment|closing date|posting (?:date|end)|work location|travel|physical (?:demands|requirements)|working conditions|who can apply)\b/i]
+    ['nice',/^(?:nice[- ]to[- ]haves?|(?:preferred|desired|additional|ideal|bonus|optional)(?: job)?(?: skills?| qualifications?| experience| requirements| points| criteria)+|(?:preferred|desired|desirable|bonus)(?:$|\s*[/&(])|ideally,? you|what (?:will|would) (?:set you apart|make you stand out)|(?:it'?s )?(?:a )?(?:plus|bonus)(?: if.*)?|assets?|extra credit|even better(?: if.*)?|you might also have|preferences?)\b/i],
+    ['must',/^(?:(?:(?:minimum|basic|required|key|essential|core|job|position|technical|mandatory|general) )*(?:requirements?|qualifications?)|(?:required|essential|minimum)$|required (?:skills?|experience|education)|must[- ]haves?|(?:so,? )?if you(?:'re| are) someone who|success factors|who (?:you are|we'?re looking|we are looking)|you(?:'ll| will| may| might| could)? (?:also )?be (?:a )?(?:great |good |strong )?(?:fit|match)|what (?:we'?re|we are) looking for|what can you bring|what (?:we|you)'?(?:ll)? ?(?:need(?! to know)|require|bring)|what do you need to succeed|your (?:profile|background|experience|skills?|qualifications?|expertise)|you (?:have|bring|are|will have)|about you|skills? (?:and|&) (?:experience|qualifications?|abilities|requirements|attributes)|(?:the )?ideal candidate|experience(?: and (?:specialization|skills|education|qualifications))?|education(?: (?:and|&) experience| requirements?)?|knowledge(?:,? skills?.*)?|competenc(?:y|ies)|what you(?:'ll| will) (?:need(?! to know)|bring)|we(?:'re| are) looking for|eligibility|to be successful|skills?|credentials|certificat\w*|languages?|personal suitability|computer and technology knowledge|to qualify|profile)\b/i],
+    ['duties',/^(?:(?:(?:key|main|primary|essential|core|major|job|position|principal|general|specific) )*(?:responsibilit\w*|accountabilit\w*|duties|functions|tasks)|what (?:success looks like|impact you)|what(?:'s| is) the (?:opportunity|role|job)|what you(?:'ll| will) (?:actually |really )?(?:do|be doing|work on|own|deliver|be responsible for)|what will you do|your (?:key |main |core |primary )?(?:role|responsibilities|tasks|impact|mission|day|job|work)|the (?:role|job|opportunity|position|work|impact you(?:'ll| will| can)? (?:have|make))|about the (?:role|job|position|opportunity)|(?:job|position|role) (?:description|summary|overview|purpose|duties)|day[- ]to[- ]day|in this role|how you(?:'ll| will) (?:make an impact|contribute|succeed|spend your time)|overview|summary|purpose|you will|a day in the life|what you'?ll do|work setting)\b/i],
+    ['benefits',/^(?:(?:employee |our |additional |company )?(?:benefits?|perks?)|what we (?:can )?offer|what [\w&.' -]{2,30} offers|what you can expect|why (?:join|work|you(?:'ll| will) love|us)|reasons (?:why|to join)|compensation|we offer|our offer|(?:our )?total rewards|what(?:'s| is) in it for you|what you(?:'ll| will)? (?:get|receive|love|enjoy)|what comes with|you(?:'ll| will)? get|(?:base )?(?:pay|salary)|rewards|health benefits|financial benefits|long term benefits|other benefits|we've got you covered|how we(?:'ll| will)? support you|focus on you|total package|when you join (?:us|our team))\b/i],
+    ['about',/^(?:about (?!you|the (?:role|job|position|opportunity))|who we are|our (?:company|story|mission|purpose|team|vision)|company (?:overview|description|profile)|(?:the )?company|a (?:bit|little) about|join (?:us|our team))\b/i],
+    ['skip',/^(?:equal (?:opportunity|employment)|eeo|diversity|inclusion|accommodat\w*|how to apply|privacy|disclaimer|additional (?:information|job details)|job details|next steps|the (?:interview )?process|interview process|application (?:process|instructions|deadline)|our (?:values|culture|commitment|locations?)|notices?|please note|notes?|what you need to know|job (?:number|id|type|category|location|family)|location|address|schedule|your schedule|hours|important|legal|recruitment|closing date|posting (?:date|end)|work(?:ing)? (?:location|arrangement|conditions|hours)|primary location|role location|travel|physical (?:demands|requirements)|(?:this is )?not (?:the right|a (?:good )?) ?fit|what this role is not|potential challenges|time type|(?:anticipated )?weekly hours|shift|where (?:(?:&|and) how )?you(?:'ll| will) work|apply now|employment type|line of business|who can apply)\b/i]
   ];
-  const bullet = line => line.replace(/^\s*(?:#{1,6}\s|[•·▪◦‣*–—-]|\d{1,2}[.)]|[oO](?=\s\p{Lu}))\s*/u,'').trim();
+  /** "As a valued member of our team, you will:" opens a part without being its heading. */
+  const LEADS = [
+    ['duties',/\b(?:responsibilit\w*|accountabilit\w*|duties)\b|\byou(?:'ll| will)(?: have the opportunity to| get to| be)?:$|\bresponsible for:$/i],
+    ['must',/\b(?:you|candidates?|applicants?|someone who)\b[^:]{0,40}\b(?:ha(?:ve|s)|needs?|brings?|possess(?:es)?)(?: the following)?:$/i],
+    ['benefits',/\b(?:we(?:'ll| will| also)? offer|you(?:'ll| will| can) (?:receive|enjoy|expect))\b[^:]{0,40}:$/i]
+  ];
+  // A line made of nothing but these words is a heading, however it is written.
+  const SUBJECT = 'knowledge|skills?|abilit(?:y|ies)|experiences?|education|qualifications?|requirements?|certifi(?:cations?|cates?)|licen[cs](?:es?|ure)|registrations?|competenc(?:y|ies)|behaviou?rs?|attributes|capabilities|expertise|credentials|accreditations?|designations?';
+  const TITLE = new RegExp(`^(?=.*\\b(?:${SUBJECT})\\b)(?:(?:${SUBJECT}|training|technical|core|key|soft|hard|functional|professional|specific|educational|essential|required|minimum|mandatory|job|position|role|work|preferred|desired|optional|additional|and|or)(?:\\s*[/,&+]\\s*|\\s+|$))+$`,'i');
+  /** "Requirements Gathering" is work, not what the employer asks for. */
+  const REQUIREMENTS = /^(?:[a-z]+ )?requirements? (?:(?:&|and|\/) )?(?:analysis|gathering|elicitation|management|documentation|definition|engineering|design|development|traceability|specifications?|validation)\b/i;
+  const MARK = /^(?:[•·▪◦‣●○■►➤➢✓✔–—-]|\*(?!\S.*\*$)|\d{1,2}[.)]\s)/;
+  const bullet = line => line.replace(/^\s*(?:#{1,6}\s|[•·▪◦‣●○■►➤➢✓✔*–—-]|\d{1,2}[.)]|[oO](?=\s\p{Lu}))\s*/u,'').trim();
+  /** The part of the posting a line opens, 'other' for a heading of none of them, or '' for a line that belongs to the part before it. */
   function headOf(line) {
-    const text = tidy(line).replace(/^[^\p{L}\p{N}]+/u,'').replace(/[:.?!\s*_-]+$/,'');
-    const marked = /:\s*$/.test(line);
-    if (!text || text.length > 70 || !marked && /[.;,]$/.test(line.trim()) || text.split(' ').length > 9) return '';
+    const text = tidy(line).replace(/^[^\p{L}\p{N}]+/u,'').replace(/[:.?!…\s*_-]+$/,'');
+    const marked = /(?::|…\.?|\.{3,})\s*$/.test(line), count = text.split(' ').length;
+    if (!text) return '';
+    if (text.length > 70 || count > 9) return text.length < 220 && /:\s*$/.test(line) ? LEADS.find(([,test]) => test.test(tidy(line)))?.[0] || '' : '';
+    if (/^(?:About|ABOUT) \p{Lu}/u.test(text) && count < 7 && !/^about (?:you|the (?:role|job|position|opportunity|work))\b/i.test(text)) return 'about';
+    if (!marked && /[.;,]$/.test(line.trim())) return '';
+    if (REQUIREMENTS.test(text)) return marked || count < 6 ? 'other' : '';
+    // "Certification preferred" says something by itself. "Preferred skills" does not.
+    if (TITLE.test(text)) return /^(?:certif|licen[cs]|registr).*\bpreferred$/i.test(text) ? '' : /\b(?:preferred|desired|optional|additional)\b/i.test(text) && !/\brequired\b/i.test(text) ? 'nice' : 'must';
     const hit = HEADS.find(([,test]) => test.test(text))?.[0] || '';
+    const loud = text.length > 6 && /\p{Lu}/u.test(text) && !/\p{Ll}/u.test(text);
     // An unknown heading in capitals or marked up with # still ends the part before it.
-    if (!hit && (/^\s*#{1,6}\s/.test(line) || text.length > 6 && /\p{Lu}/u.test(text) && !/\p{Ll}/u.test(text))) return 'skip';
+    if (!hit && (/^\s*#{1,6}\s/.test(line) || loud || /^why\b/i.test(text) && count < 7)) return 'skip';
     // "Experience with SQL" is a requirement, not a heading.
-    if (hit && !marked && text.split(' ').length > 4 && !/^(?:what|who|about|why|how|the|your|we|our|a day|in this)\b/i.test(text)) return '';
-    return hit || (marked && text.split(' ').length <= 6 ? 'other' : '');
+    if (hit === 'must' && !marked && /^\S+ (?:with|in|of|using|as|on|for|to|working|managing|building|leading)\b/i.test(text) && !/^(?:to|what|who)\b/i.test(text)) return '';
+    if (hit && !marked && count > (loud ? 6 : 4) && !/^(?:what|who|about|why|how|where|the|your|you|we|our|a day|a bit|a little|in this|if|so|bonus|nice|ideally|benefits?|perks?|reasons)\b|\b(?:for success|required|needed)$/i.test(text)) return '';
+    return hit || marked && (LEADS.find(([,test]) => test.test(tidy(line)))?.[0] || (count <= 6 ? 'other' : '')) || '';
   }
   const cut = (text, max) => text.length <= max ? text : `${text.slice(0,text.lastIndexOf(' ',max))}…`;
-  const noise = /\b(?:equal opportunity|regardless of|without regard|protected (?:veteran|status|characteristic|class)|accommodation|cookies?|privacy policy|e-?verify|https?:|www\.|reasonable accommodat|click (?:here|apply)|agency|unsolicited)\b/i;
-  /** The posting in short: what it asks for, what the work is and what comes with it. */
-  function summary(description) {
-    const parts = {duties:[],must:[],nice:[],benefits:[],about:[]};
-    let now = '';
-    for (const raw of String(description || '').replace(/\*{2,}|_{3,}/g,'').split('\n')) {
-      const line = raw.trim();
-      if (!line) continue;
-      const head = headOf(line);
+  const noise = /\b(?:equal opportunity|regardless of|without regard|protected (?:veteran|status|characteristic|class)|accommodation|cookies?|privacy policy|e-?verify|https?:|www\.|reasonable accommodat|click (?:here|apply)|agency|unsolicited|to learn more|to find out more|(?:existing|current) vacancy)\b|^opportunity: /i;
+  /** Lines that would be a point without saying anything. */
+  const HOLLOW = /^(?:[^:]{3,30}:\s*)?(?:none|n\/?a|not applicable|full[- ]time|part[- ]time|and (?:much )?more|\d+)(?: required)?[.!…]*$/i;
+  const TAGS = /^(?:#[\p{L}\p{N}_-]*\s*)+$/u;
+  const SMALL = /^(?:and|or|of|the|in|to|for|with|on|at|by|a|an|&|\/|–|-)$/i;
+  const PAPER = /\b(?:degree|diploma|licen[cs]es?|licensure|certif\w+|designation|accreditation|bachelor'?s?|master'?s|ged|cpa|cfa|pmp|exam)\b/i;
+  const TOPIC = / (?:&|and) |\b(?:management|development|leadership|collaboration|communications?|delivery|governance|operations|analysis|planning|support|improvement|engagement|strategy|compliance|growth|reporting|environment|expertise|mindset|orientation|partnerships?)$/i;
+  /** "Stakeholder Management" above longer lines names a group of points and is not one of them. */
+  function topic(line, next, part) {
+    const text = line.replace(/ ?\(\d+ ?%\)$/,''), words = text.split(' ');
+    return words.length < 8 && !/\d|[.!?;,]$/.test(text) && !PAPER.test(text) && words.every(word => SMALL.test(word) || /^\P{L}*\p{Lu}/u.test(word)) &&
+      next.split(' ').length > 7 && (part !== 'must' && part !== 'nice' || TOPIC.test(text));
+  }
+  const WORK = /^(?:accurately |actively |effectively |proactively )?(?:provid|support|lead|manag|develop|coordinat|ensur|assist|perform|work|monitor|track|analy[sz]|prepar|maintain|build|creat|design|execut|deliver|driv|identif|collaborat|partner|participat|review|respond|handl|operat|conduct|implement|establish|communicat|contribut|recommend|resolv|gather|document|test|writ|report|plan|organi[sz]|facilitat|investigat|evaluat|act|serv|oversee|influenc|guid|follow|compl|administer|process|research|train|sell|greet|clean|answer|schedul|inspect|repair|install|advis|promot|negotiat|help|own|define|translat|configur)\w*\b/i;
+  /** The points of a posting by part, and the lines that are not required. */
+  function sections(description) {
+    const parts = {duties:[],must:[],nice:[],benefits:[],about:[],start:[]};
+    const optional = new Set();
+    const lines = String(description || '').replace(/\*{2,}|_{3,}/g,'').split('\n').map(line => line.trim()).filter(line => line && !TAGS.test(line));
+    const listed = lines.filter(line => MARK.test(line)).length > 5;
+    let now = 'start', open = null;
+    for (const [i,line] of lines.entries()) {
+      const point = listed && MARK.test(line);
+      // Where points carry a mark, a marked line is never a heading.
+      const head = point && !/:$/.test(line) ? '' : headOf(line);
       if (head) {
-        if (head !== 'other') now = head;
+        if (head !== 'other' && !(head === 'skip' && now === 'start')) now = head;
+        open = null;
         continue;
       }
-      // "Requirements: 3 years of Python" carries its heading in the line.
+      // "Requirements: 3 years of Python" carries its heading in the line. "Our goal is clear: …" is a sentence.
       const inline = /^([^:]{4,48}):\s+(.{12,})$/.exec(line);
-      const own = inline && headOf(`${inline[1]}:`);
-      if (own && own !== 'other') now = own;
-      const text = tidy(bullet(own && own !== 'other' ? inline[2] : line));
-      if (!parts[now] || text.length < 4 || noise.test(text)) continue;
+      const own = inline && (!point || now === 'start') && !/\b(?:is|are|was|were)\b/i.test(inline[1]) && headOf(`${inline[1]}:`);
+      const named = !!own && own !== 'other';
+      if (named) now = own;
+      const text = tidy(bullet(named ? inline[2] : line));
+      const list = parts[now], before = open;
+      open = null;
+      if (now === 'nice') optional.add(line);
+      if (!list || text.length < 4 || HOLLOW.test(text) || noise.test(text)) continue;
       if (['duties','must'].includes(now) && /\b(?:401|insurance|paid (?:holidays?|time off|vacation)|rrsp|pension|benefits?)\b/i.test(text) && !/\b(?:experience|knowledge|manage|administer|ability|skills?)\b/i.test(text)) continue;
-      parts[now].push(text);
+      if (listed && !point && !named) {
+        // A line that was broken in the middle goes on with the point before it.
+        if (/^\p{Ll}/u.test(text)) {
+          if (before === list) list[list.length - 1] += ` ${text}`;
+          open = before;
+          continue;
+        }
+        // A few words without a mark, between marked points, head a group of them.
+        if (text.split(' ').length < 8 && !/[.!?;]$/.test(text) && (text.match(/,/g) || []).length < 2) continue;
+      }
+      if (!listed && !named && topic(text,lines[i + 1] || '',now)) continue;
+      list.push(text);
+      open = list;
     }
+    // Some employers list the work first and name only what comes after it.
+    if (!parts.duties.length) {
+      const work = parts.start.filter(text => WORK.test(text) && text.split(' ').length > 3);
+      if (work.length > 2) parts.duties = work;
+    }
+    return {parts,optional};
+  }
+  /** The posting in short: what it asks for, what the work is and what comes with it. */
+  function summary(description, {parts} = sections(description)) {
     const pick = (list, count) => [...new Set(list)].slice(0,count).map(text => cut(text,300));
     const out = {duties:pick(parts.duties,9),must:pick(parts.must,9),nice:pick(parts.nice,6),about:cut(parts.about.slice(0,3).join(' '),620)};
     return out.duties.length + out.must.length > 2 ? out : {...out,duties:[],must:[],nice:[],thin:true};
   }
 
   // ---- facts in the text ----
+  /** Years the employer counts for itself: "40 years in business", but not "5 years in business analysis". */
+  const OWN_STORY = /\b(?:we(?:'ve| have| bring)|our (?:company|firm|team|people|history) (?:has|have|brings?|is|was|spans?)|founded|years? in business(?= *(?:[.,;:!)–-]|and\b|with\b|as\b|since\b|$))|serving (?:our|the (?:community|public|industry))|well-established|established (?:in|since|company|firm|leader)|backed by|(?:our|rich|long|proud|company) history|warranty|years? old|since (?:19|20)\d\d)\b/i;
   function years(description) {
     const found = [];
     for (const line of String(description || '').split('\n')) {
@@ -192,8 +258,10 @@ const JobFacts = (() => {
         found.push({min:/^m/i.test(span[2]) ? 0 : Number(span[1]),max:Number(span[3]) || 0});
         continue;
       }
-      if (/\b(?:we(?:'ve| have)|our (?:company|firm|team)|founded|in business|serving|established|history|warranty|old)\b/i.test(line) && !/\byou\b/i.test(line)) continue;
-      for (const hit of tidy(line).matchAll(/(\d{1,2})\s*(?:\+|plus\b|or more\b)?\s*(?:(?:-|–|—|to)\s*(\d{1,2})\s*\+?\s*)?(?:years?|yrs?|ans)\b'?(.{0,90})/gi)) {
+      if (OWN_STORY.test(tidy(line)) && !/\byou\b/i.test(line)) continue;
+      const stated = /^\P{L}*\p{L}[^.:]{2,60}[ (](\d{1,2})\s*\+\s*(?:years?|yrs?)\)?$/u.exec(tidy(line));
+      if (stated && Number(stated[1]) <= 15) found.push({min:Number(stated[1]),max:0});
+      for (const hit of tidy(line).matchAll(/(?<!\d)(\d{1,2})\s*(?:\+|plus\b|or more\b)?\s*(?:(?:-|–|—|to)\s*(\d{1,2})\s*\+?\s*)?(?:years?|yrs?|ans)\b'?(.{0,90})/gi)) {
         const near = `${tidy(line).slice(Math.max(0,hit.index - 60),hit.index)} ${hit[3]}`;
         if (!/\b(?:experience|exp|expérience|background|working (?:in|with|as)|in an? [\w /&-]{3,50}(?:role|position|capacity|environment)|less than)\b/i.test(near)) continue;
         const low = Number(hit[1]);
@@ -331,9 +399,11 @@ const JobFacts = (() => {
   /** Everything the posting's text says, in one object. */
   function read(job, description) {
     const text = description || '';
-    const code = job.countryCode || '';
-    return {years:years(text),education:education(text),sponsorship:sponsorship(text),clearance:clearance(text),deadline:deadline(job,text),
-      benefits:benefits(text),pay:job.pay || payIn(text,code),summary:summary(text)};
+    const code = job.countryCode || '', found = sections(text);
+    // What is only nice to have does not count as asked for.
+    const asked = text.split('\n').filter(line => !found.optional.has(line.trim())).join('\n');
+    return {years:years(asked),education:education(asked),sponsorship:sponsorship(text),clearance:clearance(text),deadline:deadline(job,text),
+      benefits:benefits(text),pay:job.pay || payIn(text,code),summary:summary(text,found)};
   }
   return {LEVELS,CATEGORIES:CATEGORIES.map(([id,name]) => [id,name]),VALUES:VALUES.map(([id,name]) => [id,name]),levels,levelFor,levelName,categories,categoryName,
     pay,payIn,payText,yearly,paysEnough,summary,years,education,schooling,sponsorship,clearance,deadline,benefits,values,valueName,domain,listed,fits,read};

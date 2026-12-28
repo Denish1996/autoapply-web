@@ -51,6 +51,23 @@ test('the summary keeps duties, requirements and extras apart', () => {
   assert.equal(Facts.summary('One long line that says very little about the job.').thin, true);
 });
 
+test('small headings, hashtags and broken lines do not become points', () => {
+  const marked = ['## The Job', '• Own the backlog of the payments team', '• Work with vendors and', 'internal teams on releases', 'Delivery & Quality', '• Run UAT with testers',
+    '*Basic Qualifications*', '• Experience with SQL', '• Knowledge of Jira', 'Technical Skills', '• Power BI', '• Education: a degree in business', 'Ideally, you will also have', '• Snowflake',
+    'What this role is not', '• A people manager job', '#LI-Remote #LI-AB1'].join('\n');
+  const first = Facts.summary(marked);
+  assert.deepEqual(plain(first.duties), ['Own the backlog of the payments team', 'Work with vendors and internal teams on releases', 'Run UAT with testers']);
+  assert.deepEqual(plain(first.must), ['Experience with SQL', 'Knowledge of Jira', 'Power BI', 'Education: a degree in business']);
+  assert.deepEqual(plain(first.nice), ['Snowflake']);
+  const bare = ['Job Description:', 'Greets every customer at the counter', 'KNOWLEDGE, SKILLS, AND ABILITIES REQUIRED', 'Knowledge of cash handling', 'Basic computer skills', 'Certification / Registration / License', 'None Required.',
+    'Valid driver’s license', 'Preferred Job Requirements', 'Experience in retail', 'Time Type', 'Full time', 'About Mock Stores, Inc.', 'Mock Stores has forty shops.'].join('\n');
+  const second = Facts.summary(bare);
+  assert.deepEqual(plain(second.duties), ['Greets every customer at the counter']);
+  assert.deepEqual(plain(second.must), ['Knowledge of cash handling', 'Basic computer skills', "Valid driver's license"]);
+  assert.deepEqual(plain(second.nice), ['Experience in retail']);
+  assert.match(second.about, /forty shops/);
+});
+
 test('years, schooling, sponsorship, the last day and benefits are found only when they are stated', () => {
   const facts = Facts.read({ title: 'Business Analyst', url: 'https://jobs.lever.co/mock/1' }, posting);
   assert.equal(facts.years.min, 5);
@@ -60,6 +77,33 @@ test('years, schooling, sponsorship, the last day and benefits are found only wh
   assert.deepEqual(plain(facts.benefits), ['Health insurance', 'Retirement savings', 'Paid vacation']);
   const bare = Facts.read({ title: 'Cook', url: 'https://jobs.lever.co/mock/2' }, 'Our restaurant has served the city for over 25 years.');
   assert.deepEqual([bare.years, bare.education, bare.sponsorship, bare.deadline, bare.benefits.length, bare.clearance], [null, null, '', 0, 0, false]);
+});
+
+test('years of experience are the applicant’s, not the employer’s', () => {
+  const years = text => plain(Facts.years(text));
+  assert.deepEqual(years('Payments domain 4+ years'), { min: 4, max: 0 });
+  assert.deepEqual(years('5+ years of hands-on experience in business analysis or technical consulting.'), { min: 5, max: 0 });
+  assert.deepEqual(years('5-7 years of combined experience in finance and consulting.'), { min: 5, max: 7 });
+  assert.equal(years('With 40 years in business, our people have deep experience.'), null);
+  assert.equal(years('A startup spirit backed by 15+ years of experience.'), null);
+  assert.equal(years('Our firm brings over 100 years of experience to every client.'), null);
+});
+
+test('postings without marks: topics, header fields and work that has no heading', () => {
+  // The work comes first and only what follows it is named.
+  const first = Facts.summary(['Address:', '50 Mock Drive', 'Job Family Group:', 'Real Estate', 'Our purpose is simple: good buildings for everyone who uses them.', 'Monitors and tracks the performance of each building.',
+    'Plans the maintenance of heating and cooling systems.', 'Responds to requests of building occupants.', 'Qualifications:', 'Experience with building systems', 'Good understanding of safety rules'].join('\n'));
+  assert.deepEqual(plain(first.duties), ['Monitors and tracks the performance of each building.', 'Plans the maintenance of heating and cooling systems.', 'Responds to requests of building occupants.']);
+  assert.equal(first.must.length, 2);
+  // "Stakeholder Management" names the lines under it. The degree is only nice to have here.
+  const text = ['Job Description', 'What is the opportunity?', 'You join a team that builds the payment tools of the bank.', 'What will you do?', 'Stakeholder Management', 'Partner with business and technology teams to agree on priorities and dates.',
+    'Requirements Gathering', 'Write down what the business needs in stories that developers can build from.', 'What do you need to succeed?', 'Must-have', 'Payments domain 5+ years', 'High level of attention to detail', 'Nice-to-have', 'Master’s degree in business',
+    'What’s in it for you?', 'Paid vacation and a bonus program', 'Additional Job Details', 'City:', 'Toronto'].join('\n');
+  const facts = Facts.read({ title: 'Business Analyst', url: 'https://jobs.lever.co/mock/3' }, text);
+  assert.deepEqual(plain(facts.summary.duties), ['You join a team that builds the payment tools of the bank.', 'Partner with business and technology teams to agree on priorities and dates.', 'Write down what the business needs in stories that developers can build from.']);
+  assert.deepEqual(plain(facts.summary.must), ['Payments domain 5+ years', 'High level of attention to detail']);
+  assert.deepEqual(plain(facts.summary.nice), ["Master's degree in business"]);
+  assert.deepEqual([facts.years.min, facts.education], [5, null]);
 });
 
 test('an employer’s site is used only when it is known for certain', () => {

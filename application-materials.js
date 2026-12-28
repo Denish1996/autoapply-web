@@ -16,10 +16,13 @@ const ApplicationMaterials = (() => {
     const text = decode(decode(value.slice(0,48000)))
       .replace(/<!--[\s\S]*?-->/g,' ')
       .replace(/<(script|style|iframe|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,' ')
+      .replace(/<li\b[^>]*>/gi,'\n• ')
       .replace(/<\/?(?:br|p|div|li|ul|ol|h[1-6]|tr)\b[^>]*>/gi,'\n')
       .replace(/<\/?[a-z][^>]*>/gi,' ')
       .replace(/\r\n?/g,'\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ')
-      .replace(/(\p{Ll})\?(?=s? \p{Ll})(?=s )/gu,'$1’');
+      .replace(/(\p{Ll})\?(?=s? \p{Ll})(?=s )/gu,'$1’')
+      // The text of a list item often sits in a block of its own, or brings its own mark.
+      .replace(/(^|\n)[ ]*•(?:\s*[•·▪◦‣*–-](?=\s))*\s*/g,'$1• ');
     // Feeds that drop their line breaks leave "excellence.City of Delta" behind, and bullets in the middle of a line.
     return text.replace(/ ([•▪◦‣●]) (?=\S)/gu,'\n$1 ').replace(/(\p{Ll}[)”"]?[.!?:;])(?=\p{Lu}\p{L}*[ ,’'])/gu,'$1\n')
       .split('\n').map(compact).filter(Boolean).join('\n').slice(0,12000);

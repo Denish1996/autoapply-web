@@ -218,7 +218,12 @@ const JobView = (() => {
     draw(root);
     root.scrollTop = top;
   }
-  const current = root => views.get(root)?.job || null;
+  /** Nothing is shown any more, and nothing is still loading for it. */
+  function clear(root) {
+    views.get(root)?.controller.abort();
+    views.delete(root);
+    root.replaceChildren();
+  }
   const ways = (job, pilot) => `${pilot ? `<button type="button" class="mi" data-way="apply">${ICON.pilot}<span>Autopilot<br><small class="muted">Fills it in and sends it</small></span></button>` : ''}
     <button type="button" class="mi" data-way="queue">${ICON.eye}<span>Prepare it, I send it<br><small class="muted">Nothing goes out without you</small></span></button>
     <a class="mi" data-way="site" href="${esc(ApplicationKit.employerUrl(job) || job.url)}" target="_blank" rel="noopener noreferrer">${ICON.ext}<span>Apply on the employer’s site</span></a>
@@ -282,7 +287,7 @@ const JobView = (() => {
     root.wired = true;
     root.addEventListener('click',event => { handle(root,event).catch(fail); });
   }
-  return {show,refresh,current};
+  return {show,refresh,clear};
 })();
 
 // ---- what can be done with a posting ----

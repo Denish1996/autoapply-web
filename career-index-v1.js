@@ -1,6 +1,6 @@
 // The only external requests here are anonymous HEAD and byte ranges of fixed
 // public, daily CC0 datasets (https://data.stapply.ai). The search stays local.
-importScripts('./vendor/column-reader-v1.js', './country-index-v1.js', './job-countries-v1.js?v=9', './job-search-v1.js?v=9', './places-v1.js?v=9', './job-facts.js?v=9');
+importScripts('./vendor/column-reader-v1.js', './country-index-v1.js', './job-countries-v1.js?v=10', './job-search-v1.js?v=10', './places-v1.js?v=10', './job-facts.js?v=10');
 const day = 86400000;
 const files = new Map();
 const blocks = new Map();
