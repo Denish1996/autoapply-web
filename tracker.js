@@ -44,9 +44,10 @@ const Tracker = (() => {
     return `<span class="chip ${DeviceQueue.waiting.has(job.state) ? 'warn' : ''}">${esc(Extension.status(job.id) || (DeviceQueue.waiting.has(job.state) ? nextStep(job) : STATE[job.state]))}</span>`;
   }
   const card = job => `<article class="tcard" data-card="${esc(job.id)}" draggable="true"><div class="top">${logoOf(job,'sm')}<span>${esc(job.company)}</span>
-      <button type="button" class="icon-btn ${job.liked ? 'on' : ''}" data-like aria-pressed="${!!job.liked}" aria-label="Favourite">${job.liked ? ICON.hearted : ICON.heart}</button><button type="button" class="icon-btn" data-card-menu aria-label="More" aria-haspopup="menu">${ICON.more}</button></div>
+      <button type="button" class="icon-btn" data-card-menu aria-label="More" aria-haspopup="menu">${ICON.more}</button></div>
     <button type="button" class="name" data-open>${esc(job.title)}</button><small>${esc(whereText({...job,location:job.location.split(/[;·]/)[0].trim()},50))}</small>
-    <small>${job.state === 'submitted' ? `Applied ${esc(displayDate(job.submittedAt))}` : `Added ${esc(displayDate(when(job)))}`}</small>${note(job)}</article>`;
+    <small>${job.state === 'submitted' ? `Applied ${esc(displayDate(job.submittedAt))}` : `Added ${esc(displayDate(when(job)))}`}</small>${note(job)}
+    <button type="button" class="icon-btn like ${job.liked ? 'on' : ''}" data-like aria-pressed="${!!job.liked}" aria-label="Favourite">${job.liked ? ICON.hearted : ICON.heart}</button></article>`;
   function board(list) {
     const {hidden} = options();
     const lanes = LANES.filter(([id]) => !hidden.includes(id));

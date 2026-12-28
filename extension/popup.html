@@ -16,13 +16,13 @@
   </section>
   <section id="here"><button id="panel" class="main wide" type="button">Fill in this page</button><p id="hereNote" class="empty" role="status"></p></section>
   <section id="open"><h2>Open applications</h2><div id="runs"></div></section>
-  <section>
-    <h2>Settings</h2>
+  <details id="settings" open>
+    <summary>Settings</summary>
     <label class="option between"><span>Side panel on job pages<small>On Greenhouse, Lever, Workday and other hiring systems.</small></span><select id="mode"><option value="open">Open</option><option value="tab">Small tab</option><option value="off">Off</option></select></label>
     <label class="option"><input type="checkbox" id="everywhere"><span>All employer career sites<small>For employers that host the form on their own website. It is used only for jobs you open from AutoApply.</small></span></label>
     <label class="option"><input type="checkbox" id="gmail"><span>Read verification codes from Gmail<small>Only while an Autopilot form waits for a code. It checks the subject and preview of unread inbox emails for the address you apply with. Nothing is saved or sent anywhere.</small></span></label>
     <p id="problem" role="alert" hidden></p>
-  </section>
+  </details>
 </main>
 <footer><button id="site" type="button">Open AutoApply</button><a href="https://denish1996.github.io/autoapply-web/extension-privacy.html" target="_blank" rel="noopener">Privacy</a></footer>
 <script src="popup.js"></script>

@@ -10,7 +10,7 @@ const quickMail = () => {
     'live.com':'https://outlook.live.com/mail/', 'icloud.com':'https://www.icloud.com/mail/',
     'yahoo.com':'https://mail.yahoo.com/', 'proton.me':'https://mail.proton.me/', 'protonmail.com':'https://mail.proton.me/' };
   const link = Object.hasOwn(provider,domain) ? provider[domain] : '';
-  return `<div class="row">${email ? `<b>${esc(email)}</b>` : tabButton('personal','Set contact email')}
+  return `<div class="row">${email ? `<b style="min-width:0;overflow-wrap:anywhere">${esc(email)}</b>` : tabButton('personal','Set contact email')}
     ${link ? `<a target="_blank" rel="noreferrer noopener" class="btn sm primary online-only" href="${esc(link)}">${link === gmail ? 'Open newest verification email' : 'Open inbox'} ${ICON.ext}</a>` : ''}</div>`;
 };
 const verifyHint = 'Request a fresh code or link on the employer’s site only when your inbox is open. Use the newest email there. If it expires or you went offline, choose Resend on that site. Never paste a code here.';

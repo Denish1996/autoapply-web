@@ -7,7 +7,8 @@ body.page { width:auto; max-width:560px; margin:32px auto; font-size:15px; }
 header { display:flex; align-items:center; gap:9px; margin-bottom:14px; }
 h1 { font-size:18px; letter-spacing:-.02em; margin:0; }
 header small { margin-left:auto; color:var(--soft); }
-h2 { font-size:14px; margin:18px 0 8px; }
+h2, summary { font-size:14px; font-weight:700; margin:18px 0 8px; }
+summary { cursor:pointer; }
 p { margin:0 0 8px; }
 ol { margin:0 0 10px; padding-left:20px; }
 li { margin:4px 0; }

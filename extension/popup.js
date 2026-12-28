@@ -20,15 +20,19 @@ function runRow(run) {
   const title = document.createElement('b');
   const status = document.createElement('small');
   row.className = run.parked ? 'run held' : 'run';
-  title.textContent = `${run.title} · ${run.company}`;
-  status.textContent = run.status;
+  title.textContent = run.title;
+  status.textContent = `${run.company} · ${run.status}`;
   text.append(title,status);
   row.append(text,button('Show',() => ask({type:'show',id:run.id}).then(() => window.close())),
     button(run.guided ? 'Forget' : 'Stop',() => ask({type:'stop',id:run.id}).then(paint)));
   return row;
 }
+let first = true;
 async function paint() {
   const state = await ask({type:'state'});
+  // Open applications need the room. The settings are one press away then.
+  if (first && innerWidth <= 420) $('settings').open = !state.runs.length;
+  first = false;
   $('version').textContent = `v${state.version}`;
   $('everywhere').checked = state.everywhere;
   $('gmail').checked = state.gmail;

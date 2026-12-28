@@ -1,5 +1,5 @@
 // The browser extension's page: what it does, whether it is connected, how to get it.
-const EXTENSION_VERSION = '2.0.0';
+const EXTENSION_VERSION = '2.0.1';
 VIEWS.extension = v => {
   v.className = 'page';
   const draw = () => {
