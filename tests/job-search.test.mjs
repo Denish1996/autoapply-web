@@ -73,8 +73,8 @@ test('deduplicate public mirrors while retaining the account record and its acti
 
 test('public results must meet date, country, workplace, employment and exclusion filters', () => {
   const exposed = runInNewContext([
-    read('country-index-v1.js'),read('job-countries-v1.js'),logic,read('career-index-v1.js'),
-    '({select,JobSearch})'
+    read('country-index-v1.js'),read('job-countries-v1.js'),logic,read('places-v1.js'),read('job-facts.js'),read('career-index-v1.js'),
+    '({select,JobSearch,Places})'
   ].join('\n'),{URL,importScripts(){},self:{}});
   const now = Date.parse('2026-12-19T00:00:00Z');
   const example = {
@@ -83,8 +83,13 @@ test('public results must meet date, country, workplace, employment and exclusio
     workplace_type:'hybrid',posted_at:'2026-12-16T00:00:00Z'
   };
   const query = exposed.JobSearch.compile('Business Analyst');
-  const run = (data={},filters={})=>exposed.select({...example,...data}, {source:'greenhouse',updated:now}, {country:'CA',...filters},query,now);
-  assert(run({}, {emp:['fulltime'],workplace:'hybrid',where:'Toronto'}));
+  const run = (data={},{places = ['CA'],...filters}={})=>{
+    const chosen = exposed.Places.compile(places);
+    return exposed.select({...example,...data}, {source:'greenhouse',updated:now}, {places:chosen,codes:exposed.Places.codes(chosen),...filters},query,now);
+  };
+  const paid = {salary_min:90000,salary_max:110000,salary_currency:'CAD',salary_period:'YEAR'};
+  assert(run({}, {emp:['fulltime'],workplace:['hybrid'],places:['CA:Toronto']}));
+  assert.equal(run(paid).pay.max,110000);
   assert(!run({is_stale:true}));
   assert(!run({application_deadline:'2026-12-17T00:00:00Z'}));
   assert(!run({posted_at:'2027-01-01T00:00:00Z'}));
@@ -94,8 +99,17 @@ test('public results must meet date, country, workplace, employment and exclusio
   assert(!run({}, {days:1}));
   assert(!run({}, {skip:['Example']}));
   assert(!run({}, {exclude:['analyst']}));
-  assert(!run({}, {country:'US'}));
-  assert(!run({}, {where:'Montreal'}));
+  assert(!run({}, {places:['US']}));
+  assert(run({}, {places:['US','CA:Toronto']}));
+  assert(run({}, {places:[]}));
+  assert(!run({}, {places:['CA:Montreal']}));
   assert(!run({}, {emp:['internship']}));
-  assert(!run({}, {workplace:'remote'}));
+  assert(!run({}, {workplace:['remote']}));
+  assert(run({}, {levels:['mid'],cats:['business']}));
+  assert(!run({}, {levels:['lead']}));
+  assert(!run({}, {cats:['health']}));
+  // A minimum counts only for postings that state their pay.
+  assert(!run({}, {pay:50000}));
+  assert(run(paid, {pay:100000}));
+  assert(!run(paid, {pay:200000}));
 });

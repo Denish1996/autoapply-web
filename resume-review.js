@@ -58,7 +58,7 @@ const ResumeReview = (() => {
       <div class="row">${files(job)}</div>
       ${words(made.words,{job:job.id})}
       <details class="cv-edit"><summary>Change what is on it</summary>${contents(made.version)}<p class="muted">Wording and dates are changed under ${tabButton('history','Work history','ghost')}</p></details>
-      ${asks ? '' : `<div class="row steps cv-go">${button('approveCv',sends ? 'Approve and apply' : 'Approve','primary online-only',job.id)}${ApplicationKit.savedResume(S.user,job) ? button('ownCv','Send my own file instead','',job.id) : ''}</div>`}</section>`;
+      ${asks ? '' : `<div class="row steps cv-go">${button('approveCv',job.state === 'saved' ? 'Use this résumé' : sends ? 'Approve and apply' : 'Approve',job.state === 'saved' ? 'primary' : 'primary online-only',job.id)}${ApplicationKit.savedResume(S.user,job) ? button('ownCv','Send my own file instead','',job.id) : ''}</div>`}</section>`;
   }
   /** One line in the job panel once it is approved. */
   function line(job) {
@@ -91,7 +91,6 @@ actions.haveSkill = async (id, element) => {
   element.disabled = true;
   if (waits) S.keepOpen = id;
   await ResumeReview.add(word,kind);
-  if (S.preview) paintPreviewWords();
 };
 /** Reads the ticks of one job's résumé and makes it again. */
 document.addEventListener('change',event => {

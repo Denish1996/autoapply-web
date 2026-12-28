@@ -34,13 +34,25 @@ const job = (changes = {}) => ({ id: 'job', attempt: 'a', state: 'preparing', ur
 test('the extension ships the same form engine as the site and only files that exist', () => {
   assert.equal(load('extension/engine.js'), load('autofill-engine.js'));
   assert.equal(manifest.manifest_version, 3);
-  const files = [manifest.background.service_worker, manifest.action.default_popup, ...Object.values(manifest.icons), ...manifest.content_scripts.flatMap(entry => entry.js), 'codes.js', 'runner.js'];
+  const files = [manifest.background.service_worker, manifest.action.default_popup, ...Object.values(manifest.icons), ...manifest.content_scripts.flatMap(entry => entry.js), 'codes.js', 'runner.js', 'panel.js', 'offscreen.html'];
   for (const name of files) assert(existsSync(new URL(`../extension/${name}`, import.meta.url)), name);
   // The store does not accept code that is fetched or built at run time.
-  for (const name of ['background.js', 'runner.js', 'engine.js', 'page.js', 'popup.js', 'codes.js']) {
+  for (const name of ['background.js', 'runner.js', 'panel.js', 'guide.js', 'engine.js', 'page.js', 'popup.js', 'codes.js']) {
     assert(!/\beval\(|new Function\(|import\(|createElement\(['"]script/.test(load(`extension/${name}`)), name);
   }
   assert(!manifest.host_permissions.some(origin => /^\*|<all_urls>|https:\/\/\*\/|mail\.google/.test(origin)));
+});
+
+test('the panel hides from the page, looks only at hiring systems, and answers without a network', () => {
+  // An open root would let the employer's page read what the panel shows.
+  assert.match(load('extension/panel.js'), /attachShadow\(\{mode:'closed'\}\)/);
+  assert(!/innerHTML|insertAdjacentHTML/.test(load('extension/panel.js') + load('extension/runner.js')));
+  const guide = manifest.content_scripts.find(entry => entry.js.includes('guide.js'));
+  assert(guide.matches.every(pattern => manifest.host_permissions.includes(pattern)));
+  assert(!guide.matches.some(pattern => pattern.includes('denish1996')));
+  // The hidden page that reads the saved profile while the website is closed.
+  assert.match(load('copilot.html'), /default-src 'none'; script-src 'self'; connect-src 'none'/);
+  assert.match(load('extension/offscreen.html'), /autoapply-web\/copilot\.html/);
 });
 
 test('the download holds exactly the extension in this repository', async () => {
@@ -52,7 +64,7 @@ test('the download holds exactly the extension in this repository', async () => 
   // A checkout on Windows may have other line endings.
   const text = data => data.toString('latin1').replaceAll('\r\n', '\n');
   for (const name of files) assert(text(await zip.file(name).async('nodebuffer')) === text(readFileSync(new URL(name, folder))), name);
-  assert(load('extension-page.js').includes(`Download version ${manifest.version}<`));
+  assert(load('extension-page.js').includes(`const EXTENSION_VERSION = '${manifest.version}';`));
 });
 
 test('nothing changes for people without the extension', () => {

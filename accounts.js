@@ -4,7 +4,9 @@ const Account = (() => {
   const sessionKey = 'aa.auth.v1';
   const signedOutKey = 'aa.auth.signed-out';
   const project = 'https://jdutqshpzradjktoiwfh.supabase.co';
-  const dashboard = `https://supabase.com/dashboard/project/${new URL(project).hostname.split('.')[0]}/auth/users`;
+  const board = `https://supabase.com/dashboard/project/${new URL(project).hostname.split('.')[0]}`;
+  const dashboard = `${board}/auth/users`;
+  const sql = `${board}/sql/new`;
   let client;
   let identity;
   let version = 0;
@@ -19,7 +21,8 @@ const Account = (() => {
     if (!user?.email_confirmed_at || typeof user.email !== 'string' ||
         !/^[a-f0-9-]{36}$/i.test(user.id) || Date.parse(user.banned_until) > Date.now()) return null;
     const role = user.app_metadata?.autoapply_role === 'admin' ? 'admin' : 'member';
-    return {id:user.id,email:user.email,role};
+    const until = Date.parse(user.app_metadata?.autoapply_plan_until);
+    return {id:user.id,email:user.email,role,...(until > Date.now() ? {plan:true} : {})};
   }
   function message(text, error = false) {
     const status = $('#authStatus');
@@ -46,17 +49,17 @@ const Account = (() => {
     confirm:{title:'Check your inbox',lead:'Open the confirmation link in this browser to finish. Look in spam if it isn’t there in a few minutes.',action:'Email me another link'}
   };
   function landing(card) {
-    return `<div class="landing"><section class="intro"><div class="auth-brand">${ICON.applications} AutoApply</div>
-      <h2>Set it up once.<br>Apply in one click.</h2>
-      <ul><li>${ICON.search}<span><b>Recent postings</b> from employers’ own career sites, by country and keyword.</span></li>
-        <li>${ICON.queue}<span><b>1-click jobs are sent for you</b> with the right résumé, your answers and a letter for that job.</span></li>
-        <li>${ICON.check}<span><b>Other employers’ forms</b> are filled in for you on their own page.</span></li></ul>
-      <p>${ICON.lock} Your résumé and answers stay in your browser.</p></section>${card}</div>`;
+    return `<div class="landing"><section class="intro"><div class="auth-brand">${LOGO} AutoApply</div>
+      <h2>Your whole job search, <em>powered by one profile</em></h2>
+      <ul><li>${ICON.matches}<span><b>Jobs matched to you</b>From employers’ own career sites, checked every day.</span></li>
+        <li>${ICON.pilot}<span><b>Autopilot applies for you</b>With the right résumé, your answers and a letter for that job.</span></li>
+        <li>${ICON.bookmark}<span><b>Everything in one tracker</b>From saved to offer, without a spreadsheet.</span></li>
+        <li>${ICON.lock}<span><b>Private by design</b>Your résumé and answers stay in your browser.</span></li></ul></section>${card}</div>`;
   }
   function show(mode = 'login', email = '', notice = '') {
     panel().hidden = false;
     if (mode === 'wait') {
-      panel().innerHTML = `<section class="card auth-card waiting"><div class="auth-brand">${ICON.applications} AutoApply</div><p class="muted" id="authStatus" role="status"></p></section>`;
+      panel().innerHTML = `<section class="auth-card waiting"><div class="auth-brand">${LOGO} AutoApply</div><p class="muted" id="authStatus" role="status"></p></section>`;
       return message(notice);
     }
     const page = pages[mode];
@@ -247,7 +250,9 @@ const Account = (() => {
     let config;
     try {
       const response = await fetch('./config.json',{credentials:'omit',signal:AbortSignal.timeout(12000)});
-      config = (await response.json()).supabase;
+      const all = await response.json();
+      config = all.supabase;
+      Plans.use(all.plans);
       if (config?.url !== project || !config.anonKey) throw new Error('Invalid sign-in configuration.');
     } catch {
       return identity || show('wait','','Reconnect and reload AutoApply to sign in. Your device data is unchanged.');
@@ -281,6 +286,24 @@ const Account = (() => {
     if (error || !active(owner)) throw new Error('Could not load authorized backups. Try again on Device data.');
     return data;
   }
-  return {start, signOut, copies, active, claims, dashboard};
+  /** Leaves a report for the administrator. False when the database has no place for it yet. */
+  async function report(entry) {
+    if (!identity || identity.offline || !navigator.onLine) throw new Error('Reconnect to send the report.');
+    const {error,status} = await client.from('autoapply_reports').insert(entry).abortSignal(AbortSignal.timeout(14000));
+    if (!error) return true;
+    if (status === 404 || ['42P01','PGRST205'].includes(error.code)) return false;
+    throw new Error('Could not send the report right now. Try again later.');
+  }
+  /** The administrator's list. Null when the table is not there. Others get nothing from the database. */
+  async function reports() {
+    if (identity?.role !== 'admin') return null;
+    const {data,error} = await client.from('autoapply_reports').select('id,created_at,email,topic,message,context,done').order('done').order('id',{ascending:false}).limit(100).abortSignal(AbortSignal.timeout(14000));
+    return error ? null : data;
+  }
+  async function settle(id, done) {
+    const {error} = await client.from('autoapply_reports').update({done}).eq('id',id).abortSignal(AbortSignal.timeout(14000));
+    if (error) throw new Error('Could not save that. Try again later.');
+  }
+  return {start, signOut, copies, active, claims, dashboard, sql, report, reports, settle};
 })();
 actions.signOut = () => Account.signOut();

@@ -48,18 +48,3 @@ test('country lookup handles cities, small enclaves, coasts and points outside l
     [151.21,-33.87,'AU'], [12.4534,41.9029,'VA'], [103.82,1.35,'SG'], [0,0,'']
   ]) assert.equal(api.findCountry(map, x, y), expected);
 });
-
-test('preserve manual overrides and use a profile only as a default', () => {
-  const user = {profile:{location:{country:'Canada'}}};
-  const fresh = {};
-  api.initialize(fresh, user);
-  assert.equal(fresh.country, 'CA');
-  assert.equal(fresh.countryMode, 'auto');
-  const previous = {where:'UK'};
-  api.initialize(previous, user);
-  assert.equal(previous.country, 'GB');
-  assert.equal(previous.countryMode, 'manual');
-  const all = {country:'',countryMode:'manual'};
-  api.initialize(all, user);
-  assert.equal(all.country, '');
-});

@@ -20,8 +20,8 @@ const ApplicationMaterials = (() => {
       .replace(/<\/?[a-z][^>]*>/gi,' ')
       .replace(/\r\n?/g,'\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ')
       .replace(/(\p{Ll})\?(?=s? \p{Ll})(?=s )/gu,'$1’');
-    // Feeds that drop their line breaks leave "excellence.City of Delta" behind.
-    return text.replace(/(\p{Ll}[)”"]?[.!?:;])(?=\p{Lu}\p{L}*[ ,’'])/gu,'$1\n')
+    // Feeds that drop their line breaks leave "excellence.City of Delta" behind, and bullets in the middle of a line.
+    return text.replace(/ ([•▪◦‣●]) (?=\S)/gu,'\n$1 ').replace(/(\p{Ll}[)”"]?[.!?:;])(?=\p{Lu}\p{L}*[ ,’'])/gu,'$1\n')
       .split('\n').map(compact).filter(Boolean).join('\n').slice(0,12000);
   }
   function countryFor(item) {

@@ -153,7 +153,9 @@ const Extension = (() => {
   // ---- questions from the employer's page ----
   const mine = (person, run) => {
     const job = person?.jobs.find(item => item.id === run.job);
-    return job && job.attempt === run.attempt && live.includes(job.state) ? job : null;
+    // Someone filling in a form by hand may do so for a job that is already recorded as sent.
+    const open = live.includes(job?.state) || job?.guided && ['submitted','closed'].includes(job.state);
+    return job && job.attempt === run.attempt && open ? job : null;
   };
   /** Changes this run's job, or reports that the run is out of date. */
   async function edit(run, callback) {
@@ -166,11 +168,11 @@ const Extension = (() => {
     });
     return value || (saved ? {ok:true} : {stale:true});
   }
-  async function password(person, job, origin) {
+  async function password(person, job, origin, agreed = false) {
     const host = hostOf(origin);
     const site = `$site:${origin}`;
     if (!Bridge.accountSites.test(host) && !(person.passwordSites || []).includes(origin)) {
-      if (job.replies?.[site] !== 'Yes') return {need:{id:site,label:'',kind:'agree'}};
+      if (!agreed && job.replies?.[site] !== 'Yes') return {need:{id:site,label:'',kind:'agree'}};
       await Desk.change(person.id,saved => { saved.passwordSites = [...new Set([...(saved.passwordSites || []),origin])].slice(-200); });
     }
     const secret = await Vault.read();
@@ -190,19 +192,22 @@ const Extension = (() => {
   }
   async function reply(message) {
     const {run,what} = message;
+    // The side panel's own questions. They are the applicant's presses on that page, not the queue's work.
+    if (typeof Copilot !== 'undefined' && Copilot.asks.has(what)) return Copilot.reply(message);
+    if (typeof Copilot !== 'undefined' && run?.guided) Copilot.ready();
     if (!run || !Desk.permitted()) return {away:true};
     const person = await Desk.get(run.person);
     const job = mine(person,run);
     if (!job) return {stale:true};
     heard.set(run.attempt,Date.now());
     // Stop holds a form that was already open. It carries on after Resume.
-    if (person.stopped && ['answers','password','history'].includes(what)) return {away:true,stopped:true};
+    if (person.stopped && !job.guided && ['answers','password','history'].includes(what)) return {away:true,stopped:true};
     switch (what) {
       case 'answers': return answers(person,job,message);
       // Asked for only by a form that takes past jobs or schools one by one.
       case 'history': return {history:WorkHistory.entries(person)};
       case 'gate': return edit(run,gate);
-      case 'password': return password(person,job,message.origin);
+      case 'password': return password(person,job,message.origin,job.guided && message.agree === true);
       case 'account':
         await Desk.change(run.person,saved => {
           const others = (saved.employerAccounts || []).filter(origin => origin !== message.origin);
@@ -242,6 +247,10 @@ const Extension = (() => {
   // ---- running one application ----
   /** Opens the form and returns when this application no longer holds up the queue. */
   async function apply(person, job, signal) {
+    if (job.guided) await Desk.change(person.id,saved => {
+      const item = saved.jobs.find(entry => entry.id === job.id);
+      if (item) item.guided = false;
+    });
     const run = {person:person.id,job:job.id,attempt:job.attempt,title:job.title,company:job.company,email:ApplicationKit.fields(person).email};
     heard.set(run.attempt,Date.now());
     const end = () => { control('stop',{attempt:run.attempt}); };

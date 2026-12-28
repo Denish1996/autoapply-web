@@ -1,11 +1,11 @@
-// Shows what is open right now and holds the two optional permissions.
+// Opens the panel on the page in front, shows what is open right now and holds the settings.
 const $ = id => document.getElementById(id);
 const ask = message => chrome.runtime.sendMessage({...message,from:'popup'});
 const optional = {everywhere:['https://*/*'],gmail:['https://mail.google.com/*']};
 const welcome = location.search === '?welcome';
 document.body.classList.toggle('page',welcome || innerWidth > 420);
 $('welcome').hidden = !welcome;
-$('open').hidden = welcome;
+$('open').hidden = $('here').hidden = welcome || innerWidth > 420;
 
 function button(label, press) {
   const item = document.createElement('button');
@@ -24,7 +24,7 @@ function runRow(run) {
   status.textContent = run.status;
   text.append(title,status);
   row.append(text,button('Show',() => ask({type:'show',id:run.id}).then(() => window.close())),
-    button('Stop',() => ask({type:'stop',id:run.id}).then(paint)));
+    button(run.guided ? 'Forget' : 'Stop',() => ask({type:'stop',id:run.id}).then(paint)));
   return row;
 }
 async function paint() {
@@ -32,6 +32,7 @@ async function paint() {
   $('version').textContent = `v${state.version}`;
   $('everywhere').checked = state.everywhere;
   $('gmail').checked = state.gmail;
+  if (document.activeElement !== $('mode')) $('mode').value = state.panel;
   if (state.runs.length) $('runs').replaceChildren(...state.runs.map(runRow));
   else {
     const none = document.createElement('p');
@@ -58,6 +59,12 @@ for (const [name,origins] of Object.entries(optional)) {
     await paint();
   };
 }
+$('mode').onchange = event => ask({type:'panel',value:event.target.value});
+$('panel').onclick = async () => {
+  const reply = await ask({type:'here'});
+  if (reply?.ok) return window.close();
+  $('hereNote').textContent = reply?.error === 'auto' ? 'Autopilot is working on this page. Stop it below first.' : 'Open the page of a job or its application form first.';
+};
 $('site').onclick = () => ask({type:'open'}).then(() => window.close());
 paint();
 if (!welcome) setInterval(paint,2000);

@@ -209,7 +209,7 @@ if (typeof window !== 'undefined' && document.getElementById('view')) (() => {
       item.openedAt = Date.now();
       if (attached.sent) item.sent = attached.sent;
       item.filled = {fields:result.fills.length + attached.out.length,left:result.left.length + attached.missing.length,at:Date.now()};
-      if (['queued','ready','details','opened','signin','verify'].includes(item.state)) {
+      if (['saved','queued','ready','details','opened','signin','verify'].includes(item.state)) {
         item.state = 'opened';
         item.note = saved.autoSubmit ? 'Filled in, and submitted if nothing was missing. If the page thanked you, confirm it here.' : 'Form filled in. Submit it on the employer’s page, then confirm it here.';
       }

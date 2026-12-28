@@ -74,7 +74,7 @@ const Desk = (() => {
   function blank(id = key()) {
     return {
       id, revision:0, profile:{location:{},links:{}}, answers:[], resumes:[],
-      search:{keywords:[],titleExclude:[],skipCompanies:[],minScore:70,dailyCap:10},
+      search:{keywords:[],titleExclude:[],skipCompanies:[],minScore:70,dailyCap:10,places:[],levels:[],categories:[],types:[],workplace:[]},
       jobs:[], hidden:[], batch:[], stopped:false, settingsRevision:0
     };
   }
@@ -101,6 +101,7 @@ const Desk = (() => {
           };
           if (erase) {
             for (const item of person.resumes) storage.remove(item.id);
+            storage.remove('contacts');
             for (const {cv,sent} of person.jobs) for (const kept of [cv?.key,sent?.key]) if (kept) storage.remove(kept);
             people.delete(id);
             saved = {id, erased:true};

@@ -49,7 +49,7 @@ const DeviceQueue = (() => {
     if (error.name === 'AbortError') return;
     cancelled = true;
     cancel();
-    message('Queue paused', 'This browser could not save progress. Check available storage and try Resume.');
+    message('Paused', 'This browser could not save progress. Check available storage and try Resume.');
   }
   function attach(id) {
     cancel();
@@ -77,7 +77,7 @@ const DeviceQueue = (() => {
         if (item.state === 'sending') touched(item,{state:'check',approval:null,note:uncertain});
       }
     });
-    message('Queue stopped','Nothing else will run until you press Resume.');
+    message('Stopped','Nothing else will run until you press Resume.');
   }
   async function resume() {
     const id = owner;
@@ -107,6 +107,13 @@ const DeviceQueue = (() => {
     for (const row of rows) {
       const next = ApplicationKit.job(row);
       const prior = person.jobs.find(j => j.identity === next.identity);
+      if (prior && ['saved','skipped'].includes(prior.state)) {
+        touched(prior,{state:'queued',approval:null,spec:null,tries:0,refused:false,archived:false,note:'',auto:auto && oneClick(prior)});
+        if (pilot) prior.pilot = Date.now();
+        track(person,prior);
+        found.push(prior);
+        continue;
+      }
       if (prior) {
         if (auto && oneClick(prior) && !prior.auto) {
           prior.auto = true;
@@ -133,18 +140,37 @@ const DeviceQueue = (() => {
     let size;
     const saved = await Desk.change(id,person => {
       if (id !== owner || Desk.current() !== id) throw new Error('Profile changed. Check the selected person.');
-      const before = person.jobs.length;
+      const before = new Set(person.jobs.filter(j => work.has(j.state)).map(j => j.id));
       selected = enqueue(person,rows,auto,pilot);
-      size = person.jobs.length - before;
+      size = selected.filter(j => work.has(j.state) && !before.has(j.id)).length;
     });
     if (id !== owner) return;
     if (size) {
       const note = saved.stopped ? 'Queue stopped. Press Resume when ready.' : !usable() ? 'Saved on this device. Processing resumes when you return online.' : typeof ResumeTailor !== 'undefined' && ResumeTailor.on(saved) && ResumeTailor.reviewed(saved) ? `Making ${size === 1 ? 'a résumé for it. You approve it' : 'a résumé for each. You approve them'} before anything is sent.` :
         auto && saved.oneClick ? 'Filling in and sending. You can keep browsing.' : 'Preparing on this device.';
-      message(`${size} ${size === 1 ? 'job' : 'jobs'} queued`,note);
-    } else message('Already tracked','No duplicate was added.');
+      message(`${size} ${size === 1 ? 'job' : 'jobs'} in line`,note);
+    } else message('Already in your tracker','No duplicate was added.');
     wake();
     return selected[0]?.id;
+  }
+  /** Keeps a posting for later. Nothing is prepared or sent. Returns the saved job's id. */
+  async function save(row, {description = ''} = {}) {
+    const id = owner;
+    let kept;
+    await Desk.change(id,person => {
+      if (id !== owner || Desk.current() !== id) throw new Error('Profile changed. Check the selected person.');
+      const next = ApplicationKit.job(row);
+      const text = ApplicationMaterials.description(description);
+      kept = person.jobs.find(j => j.identity === next.identity);
+      if (kept) {
+        if (kept.description || !text) return false;
+        kept.description = text;
+        return;
+      }
+      kept = Object.assign(next,{state:'saved',savedAt:Date.now(),...(text ? {description:text} : {})});
+      person.jobs.push(kept);
+    });
+    return kept?.id;
   }
   /** Puts jobs that were left for the applicant back in line for one-click applying. */
   async function retry(ids) {
@@ -153,7 +179,7 @@ const DeviceQueue = (() => {
       if (id !== owner || Desk.current() !== id) throw new Error('Profile changed. Check the selected person.');
       if (!person.jobs.some(j => work.has(j.state))) person.batch = [];
       for (const item of person.jobs) {
-        if (!ids.includes(item.id) || !['ready','opened','signin','verify'].includes(item.state)) continue;
+        if (!ids.includes(item.id) || !['saved','ready','opened','signin','verify'].includes(item.state)) continue;
         touched(item,{state:'queued',auto:true,refused:false,parked:null,attempt:null,approval:null,spec:null,tries:0,note:''});
         track(person,item);
       }
@@ -181,12 +207,12 @@ const DeviceQueue = (() => {
     const made = await ResumeTailor.make(person,item);
     return {file:made.file,cv:facts(made,item,person)};
   }
-  const outdated = (person, item) => item.state === 'tailored' && !!item.cv && !item.cv.ok && item.cv.revision !== person.settingsRevision;
+  const outdated = (person, item) => ['tailored','saved'].includes(item.state) && !!item.cv && !item.cv.ok && item.cv.revision !== person.settingsRevision;
   /** Changes what the résumé for one job shows, and makes it again. */
   async function retailor(id, change = () => {}) {
     const person = await Desk.get(owner);
     const now = person?.jobs.find(job => job.id === id);
-    if (!now?.cv || !['tailored','details','ready','review'].includes(now.state)) throw new Error('This application changed. Open it again.');
+    if (!now?.cv || !['saved','tailored','details','ready','review'].includes(now.state)) throw new Error('This application changed. Open it again.');
     const item = {...now,cv:{...now.cv,show:[...(now.cv.show || [])],hide:[...(now.cv.hide || [])]}};
     change(item.cv);
     const made = await ResumeTailor.make(person,item);
@@ -200,8 +226,8 @@ const DeviceQueue = (() => {
   async function described(id) {
     const person = await Desk.get(owner);
     const now = person?.jobs.find(job => job.id === id);
-    if (!now || now.cv?.off || !['ready','tailored','review','details'].includes(now.state)) return false;
-    const item = {...now,cv:now.cv && {...now.cv,ok:false}};
+    if (!now || now.state !== 'saved' && now.cv?.off || !['saved','ready','tailored','review','details'].includes(now.state)) return false;
+    const item = {...now,cv:now.cv && {...now.cv,ok:false,off:false}};
     const made = await tailor(person,item);
     if (!made) return false;
     const hold = ResumeTailor.reviewed(person);
@@ -229,8 +255,10 @@ const DeviceQueue = (() => {
       if (personId !== owner || personId !== Desk.current()) throw new Error('Profile changed.');
       if (!person.jobs.some(j => work.has(j.state))) person.batch = [];
       for (const item of person.jobs) {
-        if (!ids.includes(item.id) || item.state !== 'tailored' || !item.cv) continue;
+        if (!ids.includes(item.id) || !['saved','tailored'].includes(item.state) || !item.cv) continue;
         Object.assign(item.cv,{ok:!own,off:own});
+        // Made for a job that is only saved so far. It waits there until the applicant applies.
+        if (item.state === 'saved') continue;
         // A job for the employer's own page has nothing left to prepare.
         if (!item.auto && !direct(item)) touched(item,{state:'ready',note:'Résumé ready. Apply on the employer’s page.'});
         else {
@@ -244,8 +272,11 @@ const DeviceQueue = (() => {
   /** Takes a job off the list together with the files made for it. */
   function remove(id) {
     return edit(id,(job,person,storage) => {
-      if (!['ready','details','tailored','review','preparing','queued'].includes(job.state)) throw new Error('Job changed. Check the current status.');
+      if (['approved','sending'].includes(job.state)) throw new Error('This one is being sent. Check its status first.');
       if (job.cv?.key) storage.remove(job.cv.key);
+      if (job.sent?.key && job.sent.key !== job.cv?.key && !person.resumes.some(file => file.id === job.sent.key) && !person.jobs.some(other => other.id !== id && other.sent?.key === job.sent.key)) storage.remove(job.sent.key);
+      // A job that was applied to is not offered again.
+      if (['submitted','check'].includes(job.state)) person.hidden = [...new Set([...person.hidden,JobSearch.identity(job)])].slice(-1000);
       person.jobs = person.jobs.filter(item => item.id !== id);
       person.batch = person.batch.filter(key => key !== id);
     },{blobs:true});
@@ -318,7 +349,7 @@ const DeviceQueue = (() => {
     const current = busy.find(j=>['preparing','sending','approved'].includes(j.state)) || busy[0];
     const stopped = person.stopped || cancelled;
     const offline = !navigator.onLine || unavailable;
-    const heading = stopped ? 'Queue stopped' : !busy.length ? need ? 'Ready for you' : 'Queue complete' :
+    const heading = stopped ? 'Stopped' : !busy.length ? need ? 'Ready for you' : 'All done' :
       offline ? 'Paused · offline' : !usable() ? 'Paused · tab hidden' : current.state === 'sending' ? 'Sending application' : 'Preparing applications';
     return {all, busy, current, need, sent, processed, total:batch.length, heading, stopped, offline};
   }
@@ -529,9 +560,9 @@ const DeviceQueue = (() => {
     if (valid(run) && count && !run.wait) {
       const status = counts(person);
       const check = person.jobs.filter(job => job.state === 'tailored').length;
-      if (check && check === status.need) message(check === 1 ? 'A résumé is ready' : `${check} résumés are ready`,'Look over each one in Queue and approve it. It is sent after that.');
-      else if (status.need) message('Applications prepared',`${status.need} ${status.need === 1 ? 'job needs' : 'jobs need'} your attention in Queue.`);
-      else if (!status.sent) message('Queue checked','See Applications for closed listings.');
+      if (check && check === status.need) message(check === 1 ? 'A résumé is ready' : `${check} résumés are ready`,'Look over each one under Autopilot and approve it. It is sent after that.');
+      else if (status.need) message('Applications prepared',`${status.need} ${status.need === 1 ? 'job needs' : 'jobs need'} you under Autopilot.`);
+      else if (!status.sent) message('All checked','See Tracker for postings that have closed.');
     }
   }
   async function pump() {
@@ -563,6 +594,6 @@ const DeviceQueue = (() => {
   window.addEventListener('online',()=>wake());
   window.addEventListener('pageshow',()=>wake());
   window.addEventListener('storage',() => { if (owner !== Desk.current()) cancel(); });
-  return {work,waiting,usable,jobsFor,sentToday,attach,detach,stop,resume,sync,enqueue,add,retry,edit,answer,approve,tailor,retailor,described,approveResume,remove,
+  return {work,waiting,usable,jobsFor,sentToday,attach,detach,stop,resume,sync,enqueue,add,save,retry,edit,answer,approve,tailor,retailor,described,approveResume,remove,
     invalidate,counts,recover,cancel,wake};
 })();

@@ -1,56 +1,81 @@
 # AutoApply
 
-[Open AutoApply](https://denish1996.github.io/autoapply-web/) on your phone or computer. The site is hosted on GitHub Pages. Search, résumé reading, letters, the queue and form filling all run in the browser. There is no application server. An optional browser extension applies on employers’ own websites. Sign-in uses Supabase accounts.
+[Open AutoApply](https://denish1996.github.io/autoapply-web/) on your phone or computer. The site is hosted on GitHub Pages. Search, résumé reading, letters, the queue and form filling all run in the browser. There is no application server. An optional browser extension helps on employers’ own websites. Sign-in uses Supabase accounts.
 
-## How it works
+## The pages
 
-1. **Sign in or create an account.** New accounts confirm their email first. If an older password does not work, use **Forgot password**. Existing profiles that your account may see appear under **Applying as**. **Application setup** collects contact details, a résumé, common screening answers and how much AutoApply may do by itself, once. It then shows the work history it read from the résumé, for one check.
-2. **1-click apply.** Jobs with this badge are with employers whose hiring system has a public application API: [Recruitee](https://docs.recruitee.com/reference/intro-to-careers-site-api), [Manatal](https://developers.manatal.com) and [Worklittle](https://docs.worklittle.com/business/api/public-job-board). **Apply** reads the form, makes a résumé for that job, shows it for approval, fills the form from the profile, writes a letter from that posting and sends it from the browser. If a required answer is missing it asks once, then sends. If the employer’s system refuses, the job moves to the employer’s own page. **Apply to top** does this for several jobs, and **Autopilot** (off by default) for good title matches while Jobs is open. The daily limit applies to all of them. The queue runs while the tab is visible and online. Leaving pauses it; returning resumes it. **Stop** holds until you press **Resume**.
-3. **Every other employer: one press on their page.** Greenhouse, Lever, Ashby, Workday and similar systems accept applications only on their own pages. The **Autofill button** is a bookmark, set up once. Press it on the form and it fills the empty fields it is sure about, adds past jobs and schools where the form asks for them, and attaches the résumé and letter. With **Press Submit for me** on, it then counts down five seconds and submits, provided nothing required is missing and no security check is waiting. New employer questions appear under **For you**; answer once and they fill next time.
-4. **With the browser extension, those employers need one press too.** See below.
-5. **Save and open next job** records the application and goes to the next one that is waiting.
+- **Home** shows new matches, what to do next and how the search is going.
+- **Matches** goes through jobs one at a time, the best first. The order comes from your roles, places, level, pay, earlier thumbs and the keywords on your résumé. Each job says why it is there.
+- **Jobs** is the full search: the list on the left, the posting on the right. Filter by place, job type, level, field, pay, date, company and more. See [the search guide](SEARCH.md).
+- **Autopilot** shows what runs now, what waits for you, the daily limit, and how much AutoApply may do by itself.
+- **Tracker** is a board from Saved to Offer, or a list. Drag cards, archive them, add applications you made elsewhere, export a spreadsheet.
+- **Documents** keeps your résumé files, the résumés made for jobs and the cover letters.
+- **Referrals** reads the contacts file you download from LinkedIn and shows who works where. It drafts a message and links to LinkedIn searches for recruiters and alumni. Nothing is read from LinkedIn itself.
+- Behind the initials: **Profile**, **Personal info** (contact details and form answers), **Job preferences**, **Settings and data**, **Report a problem**.
+
+New people answer a few questions first: places, résumé, details, level, what they value, work permit, and how AutoApply should apply.
+
+## Applying
+
+1. **1-click jobs.** These employers use a hiring system with a public application API: [Recruitee](https://docs.recruitee.com/reference/intro-to-careers-site-api), [Manatal](https://developers.manatal.com) and [Worklittle](https://docs.worklittle.com/business/api/public-job-board). **Autopilot** on a job reads the form, makes a résumé for that job, shows it for approval, fills the form from the profile, writes a letter from that posting and sends it from the browser. If a required answer is missing it asks once, then sends. If the employer’s system refuses, the job moves to the employer’s own page.
+2. **By itself.** With **Find jobs and apply by itself** on (off by default), AutoApply adds confirmed-open 1-click jobs that match your roles and preferences while it is open. The daily limit applies. The queue runs while the site is open and online. Leaving pauses it, returning resumes it. **Stop** holds until you press **Resume**.
+3. **Employers’ own pages.** Greenhouse, Lever, Ashby, Workday and similar systems accept applications only on their own pages. On a computer the extension fills them in. On a phone the **Autofill button**, a bookmark set up once under Settings, does the same with one press.
 
 ## A résumé for each job
 
-- **Work history.** AutoApply reads a PDF or Word résumé into jobs, schools, projects and certificates. Nothing uses it until you have checked it once, under **Résumés → Work history**. After that, tailored résumés and forms that ask for past jobs one by one use it. Add months to the dates if you can, because many forms want them.
-- **Keywords.** An open job shows which words of its posting are on your résumé and which are not. Press the ones you do have and they are saved for every later application. The job list shows the count by itself for boards that answer with little data: Greenhouse, Lever, Recruitee and some Manatal jobs.
+- **Work history.** AutoApply reads a PDF or Word résumé into jobs, schools, projects and certificates. Nothing uses it until you have checked it once. After that, tailored résumés and forms that ask for past jobs one by one use it. Add months to the dates if you can, because many forms want them.
+- **Keywords.** An open job shows which words of its posting are on your résumé and which are not. Press the ones you do have and they are saved for every later application.
 - **Tailored résumé.** The points and skills closest to the posting go first and weak ones are left out, within two pages. Every line is your own wording. Employers, titles and dates never change and nothing is added. A posting that says too little gets your own file, or you paste its description.
-- **Review before sending.** On unless you switch it off under **Résumés** or **Job preferences**. Applications with a tailored résumé wait in **Queue** until you approve them, one by one or with **Approve all**. You can switch lines on and off, or send your own file instead.
+- **Review before sending.** On unless you switch it off. Applications with a tailored résumé wait under **Autopilot** until you approve them, one by one or all at once. You can switch lines on and off, or send your own file instead.
 - **What they received.** Each application keeps a copy of the file that employer got.
 
 ## The browser extension
 
-[`extension/`](extension) is a Manifest V3 extension for Chrome, Edge and other Chromium browsers on a computer. When it is installed, **Apply** on a Greenhouse, Lever, Ashby, Workday, SmartRecruiters, Workable, iCIMS or similar job opens the employer’s form in a background tab, fills it in, creates or signs in to the employer account if one is needed, and presses Submit. All employer websites can be allowed in its popup.
+[`extension/`](extension) is a Manifest V3 extension for Chrome, Edge and other Chromium browsers on a computer. It works in two ways.
 
-- `extension-link.js` on the site answers it. Answers, past jobs, the daily limit, Stop and the choice to submit are read there each time. The extension stores no personal details.
-- Past jobs and schools are added entry by entry, newest first. An entry the form cannot take as it is, for example because it wants a month nobody saved, is left out when another one is already in. Otherwise AutoApply asks.
-- The job is marked as sending before the button is pressed, so an unclear result is never sent twice. It counts as applied only after the employer’s confirmation page.
-- Missing answers are asked in **Queue**, then the application continues. Security checks are left to the applicant: the tab waits and carries on afterwards.
+- **Beside you.** On the page of a job at a common hiring system, a panel opens at the right. It shows how your résumé fits, makes one for that job, fills in the page, lists every field with what is left, and moves the form on when you press its button. New answers you type are remembered if you want that. You press Submit. It works while the AutoApply website is closed: a hidden page of the site without network access (`copilot.html`) answers from this browser’s storage.
+- **By itself.** **Autopilot** on a job opens the employer’s form in a background tab, fills it in, creates or signs in to the employer account if one is needed, and presses Submit. This needs the website open, your standing go-ahead, and room under the daily limit.
+
+Details:
+
+- `extension-link.js` and `copilot.js` on the site answer the extension. Answers, past jobs, the daily limit, Stop and the choice to submit are read there each time. The extension stores no personal details.
+- `panel.js` draws, `runner.js` works on the form, `guide.js` notices job pages on the hiring systems in the manifest, `background.js` connects them.
+- The job is marked as sending before Autopilot presses the last button, so an unclear result is never sent twice. It counts as applied only after the employer’s confirmation page.
+- Security checks are left to the applicant: the tab waits and carries on afterwards.
 - `extension/engine.js` is a copy of `autofill-engine.js`. A test keeps them equal.
 - To use it before it is in a store: [download it](https://denish1996.github.io/autoapply-web/downloads/autoapply-extension.zip), unzip it, open `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick the unzipped folder. The same zip goes to the Chrome Web Store. It holds the contents of `extension/`; make it again when they change. A test compares the two. After publishing, put the store address in `listing` in `extension-link.js`. The **Browser extension** page then appears for everyone.
+
+## The administrator and everyone else
+
+The role comes from Supabase Auth’s server-managed `app_metadata.autoapply_role`, never from anything a browser can edit. Everyone without it is a member.
+
+- **Members** see their own profile only. An import replaces it.
+- **The administrator** also has the **Admin** page: other people’s profiles on this device (**Applying as**), problem reports, the link to manage users in Supabase, the extension package and the preview of paid plans. **View as a member** shows the site the way members see it.
+- **Problem reports** need one table. Run [`supabase/reports.sql`](supabase/reports.sql) once in the Supabase SQL Editor. Its rules let people add reports and only the administrator read them. Until then the report text is handed to the person to pass on.
+- **Paid plans** are off. `config.json` holds names, days and prices. They appear for members once every plan has a Stripe payment link and `enabled` is `true`. Nothing in AutoApply is locked behind them.
 
 ## What stays with the applicant
 
 - CAPTCHAs, emailed links and, unless you allow Gmail in the extension, emailed codes. AutoApply does not solve or bypass security checks.
-- Consent boxes and voluntary diversity questions, unless you saved a standing answer in **Application setup**. Marketing consent, background checks and signatures are always left to you.
+- Consent boxes and voluntary diversity questions, unless you saved a standing answer under **Personal info**. Marketing consent, background checks and signatures are always left to you.
 - Work authorization and sponsorship are filled only when the posting’s country matches the saved one and the question is clear.
-- Employer accounts. If you choose to, AutoApply keeps one password for them (it can be the one you sign in with), encrypted in this browser, and the button fills it in on sign-up and sign-in pages. It goes only to known hiring systems for a job you are tracking, or to a site you approve once. Reusing a password means one employer’s data breach affects every account with it; a password you use nowhere else is safer.
-- Open your inbox before requesting a verification email. **Waiting for an email** saves your place; use **Resend** on the employer’s site if the link expired. AutoApply does not read email, except for codes in Gmail if you switch that on in the extension.
-- Some employer sites block bookmarks like this one. Every job panel has the same details ready to copy.
+- Employer accounts. If you choose to, AutoApply keeps one password for them (it can be the one you sign in with), encrypted in this browser. It goes only to known hiring systems for a job you are tracking, or to a site you approve once. Reusing a password means one employer’s data breach affects every account with it; a password you use nowhere else is safer.
+- Open your inbox before requesting a verification email, and use **Resend** on the employer’s site if the link expired.
 
 ## Privacy
 
-`bridge.html` answers the button. It opens in a small window, checks which site is asking, and asks you before sharing details with a site it does not recognize. Its content policy blocks all network requests. The bookmark holds no personal data.
+Profiles, work history, résumés, contacts and applications are stored per account in the current browser and do not sync. Résumés are read, compared and made there too. **Settings and data** exports everything except contacts and the employer password, for import on another device. The export is not encrypted. Clearing site data deletes local copies. The last account used in a browser can open its saved data offline.
 
-Profiles, work history, résumés and the queue are stored per account in the current browser and do not sync. Résumés are read, compared and made there too. **Device data and backup** exports everything, including résumé files and the copies employers received, for import on another device. The export is not encrypted and leaves out the employer password. Sign out on a shared device; clearing site data deletes local copies. The last account used in a browser can open its saved data offline.
+`bridge.html` answers the bookmark. It opens in a small window, checks which site is asking, and asks you before sharing details with a site it does not recognize. Its content policy blocks all network requests. The bookmark holds no personal data.
 
-Admin access comes from Supabase Auth’s server-managed `app_metadata`, never from editable profile fields. Admins get a link to manage accounts in Supabase.
+Company icons come from DuckDuckGo’s icon service, by the employer’s web address. Switch them off under Settings. Public postings that were read are kept on the device until the index changes, about a day.
 
 ## Development
 
-Plain JavaScript with no build step. Run `node --test` for search, location, queue, letter, résumé and form-filling checks; no test sends an application. When a script changes, update its `?v=` in the HTML and the list in `offline-shell.js`, and change that cache name. See [the search guide](SEARCH.md) for job sources.
+Plain JavaScript with no build step. Run `node --test` for search, places, posting facts, queue, letter, résumé, form-filling and extension checks; no test sends an application. When a script changes, update its `?v=` in the HTML files and the list in `offline-shell.js`, and change that cache name.
 
-- `resume-reader.js` turns a PDF or Word file into a work history. `work-history.js` stores it and has the page to check it.
-- `job-keywords.js` finds the words of `skill-list-v1.js` in postings and résumés.
-- `resume-tailor.js` chooses and orders the lines for one job, `resume-file.js` lays them out as PDF, Word and preview, and `resume-review.js` shows them for approval.
+- `dashboard.js` is the frame: icons, menus, dialogs, navigation. `style.css` holds every colour and size. [Figtree](fonts/OFL.txt) is the typeface.
+- `home.js`, `matches.js`, `jobs.js`, `autopilot.js`, `tracker.js`, `documents.js`, `people.js`, `profiles.js`, `onboarding.js`, `admin.js` and `plans.js` are the pages. `job-view.js` shows one posting, `application.js` one application.
+- `job-facts.js` reads level, field, pay, schooling and benefits from a posting. `places-v1.js` knows cities and their other names.
+- `resume-reader.js` turns a PDF or Word file into a work history. `job-keywords.js` finds the words of `skill-list-v1.js` in postings and résumés. `resume-tailor.js` chooses and orders the lines for one job, `resume-file.js` lays them out, and `resume-review.js` shows them for approval.
 - `autofill-engine.js` fills forms, for the bookmark and, as a copy, for the extension.

@@ -2,5 +2,14 @@
   "supabase": {
     "url": "https://jdutqshpzradjktoiwfh.supabase.co",
     "anonKey": "sb_publishable_pZDO40DEYh-MaZ9_CIAUoQ_OgWeJIqq"
+  },
+  "plans": {
+    "enabled": false,
+    "currency": "USD",
+    "items": [
+      { "name": "1 week", "days": 7, "price": 19.99, "link": "" },
+      { "name": "1 month", "days": 30, "price": 39.99, "link": "" },
+      { "name": "3 months", "days": 91, "price": 89.99, "link": "" }
+    ]
   }
 }

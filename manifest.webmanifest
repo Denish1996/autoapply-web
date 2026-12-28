@@ -1,13 +1,13 @@
 {
   "name": "AutoApply",
   "short_name": "AutoApply",
-  "description": "Find recent jobs, prepare every application and fill employer forms in one press.",
+  "description": "Find jobs that match you, apply in one press and track every application.",
   "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f7f6f3",
-  "theme_color": "#24459c",
+  "background_color": "#fafbfb",
+  "theme_color": "#0b7c98",
   "icons": [
     {
       "src": "./icons/icon-192.png",
@@ -28,12 +28,12 @@
   ],
   "shortcuts": [
     {
-      "name": "Queue",
-      "url": "./#queue"
+      "name": "Autopilot",
+      "url": "./#autopilot"
     },
     {
-      "name": "Applications",
-      "url": "./#applications"
+      "name": "Tracker",
+      "url": "./#tracker"
     }
   ]
 }

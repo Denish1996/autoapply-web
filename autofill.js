@@ -13,10 +13,11 @@ const Autofill = (() => {
   return {code,ready,tip};
 })();
 VIEWS.autofill = v => {
+  v.className = 'page narrow';
   const phone = matchMedia('(pointer:coarse)').matches;
   v.innerHTML = `<div class="page-head"><h1>Autofill button</h1>${Autofill.ready() ? '<span class="chip submitted">Working in this browser</span>' : ''}</div>
     <p class="sub">For employers that only accept applications on their own page. One press on this bookmark fills in the form and attaches your résumé and cover letter. It can submit too. Nothing to install and no server.</p>
-    <section class="card setup-card"><div class="setup-step">1 · Add it once</div>
+    <div class="stack"><section class="card setup-card"><div class="setup-step">1 · Add it once</div>
       <div id="dragSteps"><h2>Drag this button to your bookmarks bar</h2>
         <p class="muted">Bookmarks bar hidden? Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>, or <kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> on a Mac.</p>
         <a class="btn primary mark" id="autofillMark" title="Drag me to your bookmarks bar">AutoApply</a></div>
@@ -29,22 +30,18 @@ VIEWS.autofill = v => {
       <p class="muted">See how your saved details land before using it on a real application. Nothing is sent.</p>
       <a class="btn" href="./practice.html" target="_blank" id="openPractice">Open practice form ${ICON.ext}</a></section>
     <section class="card setup-card"><div class="setup-step">3 · Use it on a job</div><h2>Open application, press AutoApply</h2>
-      <div class="checks" id="submitChoice">${automationChecks(S.user,['autoSubmit'])}</div>
+      <div style="width:100%">${switches(S.user,['autoSubmit'])}</div>
       <ul class="plain-list"><li>After sending, “Save and open next job” records the application and takes you to the next one.</li>
-        <li>New employer questions are collected under For you. Answer once and they fill next time.</li>
-        <li>On sign-up pages it fills in your application email and the employer password from Application setup.</li>
+        <li>New employer questions are collected under Autopilot. Answer once and they fill next time.</li>
+        <li>On sign-up pages it fills in your application email and your saved employer password.</li>
         <li>Security checks and emailed codes stay with you.</li></ul>
-      <div class="row">${tabButton('preferences','Job preferences')}${tabButton('setup','Application setup')}</div>
-      <p class="muted">A few employer sites block this kind of button. The job panel always has your details ready to copy.</p></section>`;
+      <div class="row">${tabButton('personal','Personal info')}</div>
+      <p class="muted">A few employer sites block this kind of button. Each application has your details ready to copy.</p></section></div>`;
   const mark = $('#autofillMark',v);
   mark.href = Autofill.code();
   mark.onclick = event => {
     event.preventDefault();
     toast('Drag this button to your bookmarks bar, then press it on an employer’s form.');
-  };
-  $('#submitChoice',v).onchange = event => {
-    const on = event.target.checked;
-    Desk.change(S.userId,person => { person.autoSubmit = on; }).then(() => toast(on ? 'AutoApply will press Submit for you.' : 'AutoApply will leave Submit to you.')).catch(fail);
   };
   $('#copyMark',v).onclick = async () => {
     try {

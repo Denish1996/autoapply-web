@@ -902,16 +902,16 @@ function AutoApplyEngine(bridge, kit) {
     const sheet = new CSSStyleSheet();
     sheet.replaceSync(`
       :host{color-scheme:light}*{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
-      section{background:#fff;color:#1c1b19;border:1px solid #d9dbe3;border-radius:14px;box-shadow:0 12px 40px rgba(16,24,56,.22);padding:14px 16px;font-size:14px;line-height:1.45;max-height:min(560px,calc(100vh - 24px));overflow:auto}
+      section{background:#fff;color:#1c1b19;border:1px solid #d9dbe3;border-radius:14px;box-shadow:0 12px 40px rgba(20,35,40,.24);padding:14px 16px;font-size:14px;line-height:1.45;max-height:min(560px,calc(100vh - 24px));overflow:auto}
       @media(max-width:560px){section{max-height:48vh}ul{max-height:22vh}}
       section.small{padding:8px 12px}.small header{margin:0}.small div{display:none}header span{flex:1}
-      header{display:flex;align-items:center;justify-content:space-between;color:#24459c;font-weight:700;margin-bottom:6px}
+      header{display:flex;align-items:center;justify-content:space-between;color:#0b7c98;font-weight:700;margin-bottom:6px}
       p{margin:4px 0 10px}small{color:#5c5a55}ul{list-style:none;margin:6px 0 12px;padding:0;max-height:220px;overflow:auto;border-top:1px solid #ebeae6}
-      li button{width:100%;text-align:left;background:none;border:0;border-bottom:1px solid #ebeae6;padding:8px 2px;font-size:13px;color:#1c1b19;cursor:pointer}li button:hover{color:#24459c}
+      li button{width:100%;text-align:left;background:none;border:0;border-bottom:1px solid #ebeae6;padding:8px 2px;font-size:13px;color:#1c1b19;cursor:pointer}li button:hover{color:#0b7c98}
       .row{display:flex;gap:8px;flex-wrap:wrap}.b{border:1px solid #cfd2dc;background:#fff;color:#1c1b19;border-radius:9px;padding:8px 12px;font-size:13.5px;font-weight:550;cursor:pointer;text-decoration:none}
-      .b.p{background:#24459c;border-color:#24459c;color:#fff}.x{border:0;background:none;font-size:20px;line-height:1;cursor:pointer;color:#5c5a55;padding:2px 4px}
-      .bar{height:6px;border-radius:9px;background:#e8ebf5;overflow:hidden;margin:6px 0 12px}.bar i{display:block;height:100%;background:#24459c;transition:width .2s}
-      button:focus-visible,a:focus-visible{outline:2px solid #24459c;outline-offset:2px}
+      .b.p{background:#0b7c98;border-color:#0b7c98;color:#fff}.x{border:0;background:none;font-size:20px;line-height:1;cursor:pointer;color:#5c5a55;padding:2px 4px}
+      .bar{height:6px;border-radius:9px;background:#e3e7ea;overflow:hidden;margin:6px 0 12px}.bar i{display:block;height:100%;background:#0b7c98;transition:width .2s}
+      button:focus-visible,a:focus-visible{outline:2px solid #0b7c98;outline-offset:2px}
     `);
     shadow.adoptedStyleSheets = [sheet];
     const body = node('div',{role:'status','aria-live':'polite'});
@@ -948,7 +948,7 @@ function AutoApplyEngine(bridge, kit) {
     const area = exists(target) && target.getBoundingClientRect().width > 3 ? target : up(target);
     area.scrollIntoView({block:'center',behavior:'smooth'});
     const old = area.style.outline;
-    area.style.outline = '3px solid #5d7ce0';
+    area.style.outline = '3px solid #23b1cc';
     setTimeout(() => { area.style.outline = old; },2200);
     entry.el.focus({preventScroll:true});
   }

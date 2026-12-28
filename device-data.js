@@ -42,6 +42,14 @@ const DeviceData = (() => {
       const value = raw.search?.[field];
       if (Number.isInteger(value) && value > 0 && value <= (field === 'dailyCap' ? 50 : 100)) next.search[field] = value;
     }
+    const from = raw.search || {}, some = (list, options) => [...new Set(Array.isArray(list) ? list : [])].filter(id => options.some(([key]) => key === id));
+    if (typeof Places !== 'undefined') next.search.places = Places.clean(from.places);
+    if (typeof JobFacts !== 'undefined') {
+      Object.assign(next.search,{levels:some(from.levels,JobFacts.LEVELS),categories:some(from.categories,JobFacts.CATEGORIES),types:some(from.types,[['fulltime'],['parttime'],['contract'],['internship']]),workplace:some(from.workplace,[['remote'],['hybrid'],['onsite']]),
+        minPay:Number.isFinite(from.minPay) && from.minPay > 0 ? Math.min(from.minPay,9999999) : 0,payPer:from.payPer === 'HOUR' ? 'HOUR' : 'YEAR'});
+      next.values = some(raw.values,JobFacts.VALUES).slice(0,3);
+    }
+    if (['active','open','off'].includes(raw.status)) next.status = raw.status;
     const seen = new Set();
     for (const row of raw.jobs.slice(0,5000)) {
       if (!row || !ApplicationKit.safeLink(row.url)) continue;
@@ -55,6 +63,8 @@ const DeviceData = (() => {
         item.descriptionOverride = ApplicationMaterials.description(row.descriptionOverride);
         if (typeof row.letterOverride === 'string') item.letterOverride = row.letterOverride.trim().slice(0,8000);
         if (typeof row.notes === 'string') item.notes = row.notes.trim().slice(0,3000);
+        if (row.archived === true) item.archived = true;
+        if (row.liked === true) item.liked = true;
         if (keep.test(row.sent?.key || '')) item.sent = {key:row.sent.key,name:limit(row.sent.name,180),tailored:row.sent.tailored === true};
       }
       if (state === 'submitted') {
@@ -63,6 +73,9 @@ const DeviceData = (() => {
         const time = new Date(row.submittedAt).getTime();
         if (time && Number.isFinite(time)) item.submittedAt = time;
         item.note = 'Previously recorded as submitted.';
+      } else if (state === 'saved') {
+        item.state = 'saved';
+        item.savedAt = Number(row.savedAt) || Date.now();
       } else if (['check','sending','applying','opened','approved','failed'].includes(state)) {
         item.state = 'check';
         item.note = 'Check what happened on the employer site before continuing.';
@@ -116,9 +129,9 @@ const DeviceData = (() => {
     return out;
   }
   async function backup(person) {
-    const {profile,answers,search} = person;
-    const jobs = person.jobs.map(({url,title,company,location,state,postedAt,application_deadline,submittedAt,stage,verifyAt,countryCode,descriptionOverride,letterOverride,notes,sent})=>
-      ({url,title,company,location,state,postedAt,application_deadline,submittedAt,stage,verifyAt,countryCode,descriptionOverride,letterOverride,notes,...(sent && state === 'submitted' ? {sent} : {})}));
+    const {profile,answers,search,values,status} = person;
+    const jobs = person.jobs.map(({url,title,company,location,state,postedAt,application_deadline,submittedAt,savedAt,stage,verifyAt,countryCode,descriptionOverride,letterOverride,notes,archived,liked,sent})=>
+      ({url,title,company,location,state,postedAt,application_deadline,submittedAt,savedAt,stage,verifyAt,countryCode,descriptionOverride,letterOverride,notes,archived,liked,...(sent && state === 'submitted' ? {sent} : {})}));
     const sent = [];
     for (const key of new Set(jobs.map(job => job.sent?.key).filter(Boolean))) {
       const blob = await Desk.file(person.id,key);
@@ -129,17 +142,21 @@ const DeviceData = (() => {
       const blob = await Desk.file(person.id,id);
       if (blob) resumes.push({name,targetTitles,isDefault,skills,text,data:await encode(blob)});
     }
-    return {format:'autoapply-device-v2',profile,answers,search,jobs,resumes,sent};
+    return {format:'autoapply-device-v2',profile,answers,search,values,status,jobs,resumes,sent};
   }
   async function offer(raw) {
     const next = fromRecord(raw);
     const files = filesFrom(raw);
     const copies = sentFrom(raw,next.jobs);
-    const owner = S.userId;
-    const confirmed = await modal({title:'Import as a new profile?',
-      body:`<p><b>${esc(fullName(next))}</b> · ${next.jobs.length} tracked jobs · ${files.length} résumé ${files.length === 1 ? 'file' : 'files'}. Other profiles on this device stay as they are.</p>
-        <p>Saved jobs can be prepared after import. Nothing is submitted.</p>`,ok:'Import profile'});
+    const owner = S.userId, now = S.user;
+    // The administrator can keep several people. Everyone else has one profile, so an import takes its place.
+    const empty = !now.jobs.length && !now.resumes.length && !now.profile.firstName;
+    const replace = !isAdmin();
+    const confirmed = await modal({title:replace ? 'Import this profile?' : 'Import as a new profile?',
+      body:`<p><b>${esc(fullName(next))}</b> · ${plural(next.jobs.length,'tracked job')} · ${plural(files.length,'résumé file')}.</p>
+        <p>${!replace ? 'Other profiles on this device stay as they are.' : empty ? 'Nothing here is lost.' : `It replaces what is here now: ${plural(now.jobs.length,'tracked job')} and ${plural(now.resumes.length,'résumé')}. Export those first if you still need them.`} Nothing is submitted.</p>`,ok:replace && !empty ? 'Replace and import' : 'Import profile',danger:replace && !empty});
     if (!confirmed || owner !== S.userId) return;
+    if (replace && now.jobs.some(item => item.state === 'sending')) throw new Error('Wait until the submission finishes.');
     next.resumes = files.map(({resume})=>resume);
     next.setupDone = !!(next.profile.firstName && files.length);
     const imported = await Desk.change(next.id,(p,storage)=>{
@@ -147,8 +164,12 @@ const DeviceData = (() => {
       for (const {resume,blob} of files) storage.put(resume.id,blob);
       for (const {key,blob} of copies) storage.put(key,blob);
     },{create:true,blobs:true});
+    if (replace) {
+      DeviceQueue.cancel();
+      await Desk.change(owner,null,{erase:true});
+    }
     showPerson(imported);
-    visit(next.jobs.length ? 'queue':'profile');
+    visit(next.jobs.length ? 'tracker' : 'profile');
     toast(files.length ? 'Imported on this device.' : 'Imported on this device. Remember to add your résumé.');
   }
   function groups(rows) {
@@ -196,52 +217,20 @@ const DeviceData = (() => {
       },{create:true,blobs:true});
     }
   }
-  return {offer,backup,fromRecord,restoreBackups,restoreDevice};
-})();
-VIEWS.device = v => {
-  v.innerHTML = `<h1>Device data and backup</h1><p class="sub">Your profiles and queue live in this browser and don’t sync by themselves. Use a private device.</p>
-    <section class="card"><h2>${esc(fullName(S.user))}</h2><p>${S.user.jobs.length} tracked jobs · ${S.user.resumes.length} résumés</p>
-      <div class="row">${button('backup',`${ICON.download} Export everything`,'primary')}${button('person','＋ Add another person')}${button('deletePerson','Delete profile','danger')}</div>
-      <p class="muted">The export holds your details, work history, answers, job history and résumé files in plain form. Keep it private.</p>
-    </section>
-    <section class="card"><h2>Move to another device</h2>
-      <p>Export here, sign in to AutoApply on the other device, then import that file there.</p>
-      <label class="f"><span>Import an AutoApply export</span><input type="file" id="restoreFile" accept="application/json,.json"></label></section>
-    <section class="card"><h2>Profiles from the old website</h2>
-      <p>Bring back profiles and tracked jobs your account may see. Existing profiles are never overwritten.</p>
-      ${button('restorePrevious','Check for saved profiles')}
-      <p class="muted">Old backups don’t contain résumé files. Add those in Résumés.</p></section>`;
-  $('#restoreFile').onchange = async event=>{
-    const file = event.target.files[0];
+  async function readFile(file) {
     if (!file) return;
-    try {
-      if (file.size > 150*1024*1024) throw new Error('This export is too large.');
-      const raw = JSON.parse(await file.text());
-      if (raw?.format !== 'autoapply-device-v2') throw new Error('Choose an AutoApply device export.');
-      if (v.isConnected) await DeviceData.offer(raw);
-    } catch (error) { fail(error); }
-  };
-};
-actions.restorePrevious = async (id,trigger) => {
-  const account = S.account;
-  const allowed = () => Account.active(account.id) && Desk.permitted();
-  trigger.disabled = true;
-  try {
-    const count = await DeviceData.restoreBackups(allowed);
-    if (!allowed()) return;
-    await listPeople();
-    toast(count ? `Restored ${count} ${count === 1 ? 'profile' : 'profiles'}. Select one under Applying as.` : 'No additional saved profiles available to this account.');
-  } finally { trigger.disabled = false; }
-};
-VIEWS.family = v => {
-  if (S.account?.role !== 'admin') return;
-  v.innerHTML = `<div class="page-head"><h1>Family & access</h1></div>
-    <section class="card"><h2>Administrator</h2><p>${esc(S.account.email)}</p>
-      <p class="muted">People sign in with their own accounts. Only workspaces already shared with that account are available from the previous backup.</p>
-      <a class="btn primary" href="${Account.dashboard}" rel="noopener noreferrer" target="_blank">Manage or invite users in Supabase</a>
-      <p class="muted">Use your Supabase project login to manage accounts. It does not require bringing the old application server back online.</p>
-    </section>`;
-};
+    if (file.size > 150*1024*1024) throw new Error('This export is too large.');
+    let raw;
+    try { raw = JSON.parse(await file.text()); } catch { /* Not an export. */ }
+    if (raw?.format !== 'autoapply-device-v2') throw new Error('Choose an AutoApply export.');
+    await offer(raw);
+  }
+  /** The part of Settings about the data on this device. */
+  const section = person => `<section class="card"><h2>Your data</h2><p class="muted">${plural(person.jobs.length,'tracked job')} and ${plural(person.resumes.length,'résumé')}, stored in this browser only. They don’t move between devices by themselves.</p>
+      <div class="row" style="margin-top:14px">${button('backup',`${ICON.download} Export everything`)}<label class="btn sm">${ICON.upload} Import an export<input type="file" id="restoreFile" accept="application/json,.json" class="sr"></label>${button('deletePerson',isAdmin() ? 'Delete this profile' : 'Delete my data','danger')}</div>
+      <p class="fine" style="margin-top:12px">To use another device, export here, sign in there and import the file. It holds your details, history, answers and résumé files in plain form, so keep it private.</p></section>`;
+  return {offer,backup,fromRecord,restoreBackups,restoreDevice,readFile,section};
+})();
 actions.backup = async () => {
   const owner = S.userId;
   if (!await modal({title:'Export personal information?',body:'This includes your profile, saved answers, job history and résumé files. Store it privately. The export is not encrypted.',ok:'Download my data'}) || owner !== S.userId) return;
@@ -249,19 +238,13 @@ actions.backup = async () => {
   if (owner !== S.userId) return;
   download(new Blob([JSON.stringify(data)],{type:'application/json'}),'AutoApply-device.json');
 };
-actions.person = async () => {
-  const id = Desk.key();
-  const next = await Desk.change(id,()=>{},{create:true});
-  showPerson(next);
-  visit('profile');
-};
 actions.deletePerson = async () => {
   const owner = S.userId;
-  if (!await modal({title:'Delete this device profile?',body:`Delete ${esc(fullName(S.user))}’s files, profile and tracker from this browser? This can’t be undone. It will not recall submissions or remove any legacy backups.`,ok:'Delete profile'}) || owner !== S.userId) return;
+  if (!await modal({title:'Delete this data?',body:`${esc(fullName(S.user))}’s profile, files and tracker are deleted from this browser. This can’t be undone. Applications that were sent stay with the employers.`,ok:'Delete',danger:true}) || owner !== S.userId) return;
   if (S.user.jobs.some(item=>item.state === 'sending')) throw new Error('Wait until the submission finishes.');
   DeviceQueue.cancel();
   await Desk.change(owner,null,{erase:true});
   localStorage.removeItem(Desk.pref(`feed.${owner}`));
-  localStorage.removeItem(Desk.pref(`tab.${owner}`));
+  for (const key of [`tab.${owner}`,'wizard','welcomed','seen']) localStorage.removeItem(Desk.pref(key));
   location.reload();
 };

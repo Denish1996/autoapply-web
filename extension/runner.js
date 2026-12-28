@@ -1,15 +1,18 @@
-// Works through one application on the employer's own page. It asks the AutoApply website
-// for each answer, stops for anything only the applicant can do, and presses the final
-// button only after AutoApply has agreed. It never solves or hides from a security check.
+// Works on one application on the employer's own page, in one of two ways. Autopilot: it asks
+// AutoApply for each answer, stops for anything only the applicant can do, and presses the final
+// button only after AutoApply has agreed. Side panel: it fills in what the applicant asks for and
+// leaves every step, and the final button, to them. It never solves or hides from a security check.
 (() => {
-  if (globalThis.autoApplyRunner || window.top !== window) return;
-  globalThis.autoApplyRunner = true;
+  // The side panel may already be here. Asked again, it opens.
+  if (globalThis.autoApplyRunner) return void globalThis.autoApplyRunner.open?.();
+  if (window.top !== window) return;
+  const self = globalThis.autoApplyRunner = {};
   const call = message => chrome.runtime.sendMessage({...message,from:'runner'});
   const slow = ms => new Promise(done => setTimeout(done,ms));
   // Timers in a background tab run once a minute at worst. The extension keeps time instead.
   const wait = ms => call({type:'wait',ms}).then(ok => ok || slow(ms),() => slow(ms));
   const kit = AutoApplyEngine('',{wait});
-  const {tidy,plain,caption,node,row,button} = kit;
+  const {tidy,plain,caption} = kit;
   const {SEND,NEXT,JOIN,ENTER} = kit.buttons;
   const straight = value => tidy(value).replace(/[’‘]/g,"'");
 
@@ -100,12 +103,18 @@
   }
 
   // ---- talking to AutoApply ----
+  let panel = null;
+  /** The small card of the Autopilot tab. */
+  const say = (title, text = '', actions = [], fine = '') => {
+    panel ||= AutoApplyPanel({},{card:true});
+    panel.set({auto:{title,text,actions,fine},folded:false});
+  };
+  const stopButton = ['Stop',() => kit.halt(true)];
   let statusText = '';
   function status(text) {
     if (text === statusText) return;
     statusText = text;
-    kit.show(node('p',{},node('strong',{},text)),node('p',{},node('small',{},`${job.title || 'This job'}. You can leave this tab in the background.`)),
-      row(button('Stop',() => kit.halt(true))));
+    say(text,'',[stopButton],`${job.title || 'This job'}. You can leave this tab in the background.`);
     call({type:'status',text}).catch(() => {});
   }
   /** Repeats a request while AutoApply is closed or offline, so nothing is lost. */
@@ -115,32 +124,31 @@
       const reply = await call(message).catch(() => ({away:true}));
       if (!reply || reply.stale) {
         over = true;
-        kit.close();
+        panel?.close();
         return {stale:true};
       }
       if (!reply.away) return reply;
       const why = reply.stopped ? 'stopped' : 'away';
-      if (why !== shown) kit.show(node('p',{},node('strong',{},reply.stopped ? 'AutoApply is stopped.' : 'Waiting for AutoApply.')),
-        node('p',{},`${reply.stopped ? 'Press Resume in AutoApply.' : 'Open AutoApply in this browser and sign in.'} This form carries on by itself.`));
+      if (why !== shown) say(reply.stopped ? 'AutoApply is stopped.' : 'Waiting for AutoApply.',`${reply.stopped ? 'Press Resume in AutoApply.' : 'Open AutoApply in this browser and sign in.'} This form carries on by itself.`);
       shown = why;
       statusText = '';
       await wait(Math.min(15000,2000 + tries * 1000));
     }
     return {stale:true};
   }
-  const site = body => insist({type:'ask',body});
+  let site = body => insist({type:'ask',body});
   async function finish(result) {
     const reply = await insist({type:'finish',result:{host:location.hostname,...result}});
     if (reply.stale) return;
     if (reply.hold) return hold();
     if (['unsure','halted'].includes(result.state)) return watch(result.state);
     over = true;
-    kit.close();
+    panel?.close();
   }
   /** Leaves the form as it is until the missing answers are saved in AutoApply. */
   async function hold() {
     statusText = '';
-    kit.show(node('p',{},node('strong',{},'An answer is missing.')),node('p',{},'Give it in AutoApply. This form then carries on by itself.'));
+    say('An answer is missing.','Give it in AutoApply. This form then carries on by itself.');
     await new Promise(done => { resume = done; });
     resume = null;
     memory.rounds = 0;
@@ -150,8 +158,7 @@
   /** After an unclear send or Stop: only looks for the employer's own confirmation. */
   async function watch(state) {
     kit.halt(true);
-    kit.show(node('p',{},node('strong',{},state === 'unsure' ? 'Check whether this was sent.' : 'Stopped.')),
-      node('p',{},state === 'unsure' ? 'The page did not confirm it. AutoApply will not send it again.' : 'Nothing else will be filled in. You can finish this form yourself.'));
+    say(state === 'unsure' ? 'Check whether this was sent.' : 'Stopped.',state === 'unsure' ? 'The page did not confirm it. AutoApply will not send it again.' : 'Nothing else will be filled in. You can finish this form yourself.');
     while (!over) {
       await slow(1500);
       if ((memory.pressed || memory.byHand) && !entriesNow().length && SENT.test(pageText())) {
@@ -165,7 +172,6 @@
     kit.codeBoxes()[0] || kit.passwords()[0] || kit.onward(entriesNow());
   /** Brings that part of the page into view and moves the panel off it. */
   function clear(el) {
-    const panel = kit.shown();
     if (!el || !panel) return;
     el.scrollIntoView({block:'center'});
     const {style} = panel.host;
@@ -175,7 +181,7 @@
       return a.right < b.left || a.left > b.right || a.bottom < b.top || a.top > b.bottom;
     };
     if ([['right','top'],['right','bottom'],['left','top'],['left','bottom']].some(place => put(...place))) return;
-    panel.size(true);
+    panel.set({folded:true});
     put('right','top') || put('right','bottom');
   }
   /** Hands over to the applicant and carries on as soon as the page moves. */
@@ -187,8 +193,7 @@
     let go = false;
     again = false;
     statusText = '';
-    kit.show(node('p',{},node('strong',{},text)),node('p',{},node('small',{},'AutoApply carries on by itself after that.')),
-      row(button('Continue',() => { go = true; },true),button('Stop',() => kit.halt(true))));
+    say(text,'',[['Continue',() => { go = true; },true],stopButton],'AutoApply carries on by itself after that.');
     clear(spot());
     const before = shape();
     while (!go && !again && !over && !kit.halted()) {
@@ -214,6 +219,8 @@
   // What AutoApply put in, so a site's later guess from the résumé can be put right.
   const placed = new Map();
   const spoiled = () => entriesNow().filter(entry => entry.done && kit.differs(entry,placed.get(keyOf(entry))));
+  /** Runs after each field that was filled in, so a list of them can follow. */
+  let noticed = null;
   let past = null;
   /** The applicant's jobs and schools, for a form that takes them one by one. Asked for only then. */
   async function pastJobs() {
@@ -256,6 +263,7 @@
           }
         } catch { /* Asked for below when it is required. */ }
         // Many forms read the résumé and redraw. Wait before typing over them.
+        noticed?.();
         await wait(file.kind === 'resume' ? 1500 : 200);
         await settle();
       }
@@ -267,6 +275,7 @@
         if (entry.done && !kit.differs(entry,answer)) continue;
         try { await kit.fill(entry,answer); }
         catch { /* Asked for below when it is required. */ }
+        noticed?.();
         await wait(30);
       }
       await settle(250,2500);
@@ -298,13 +307,14 @@
   }
 
   // ---- the steps ----
-  async function formStep() {
-    status('Filling in the form…');
+  /** Fills in everything AutoApply can on this page. Returns the required questions that are left, or null when it was stopped. */
+  async function fillPage(tell = status) {
+    tell('Filling in the form…');
     const history = await pastJobs();
-    if (over || kit.halted()) return;
+    if (over || kit.halted()) return null;
     // The fields of past jobs wait until the site has read the résumé.
     let open = await fillAll(history ? entry => !entry.base : undefined);
-    if (!open || kit.halted()) return;
+    if (!open || kit.halted()) return null;
     if (memory.attachedAt) {
       // Reading the résumé can take the site a few seconds, and it may change the form again.
       const reading = () => Date.now() - memory.attachedAt < 3500 || /\b(?:pars|analy[sz]|read|process|upload)ing (?:your )?(?:r[eé]sum[eé]|cv|file)\b/i.test(pageText());
@@ -312,18 +322,23 @@
       memory.attachedAt = 0;
       await settle();
       if (!history && missing(entriesNow()).length !== open.length) open = await fillAll();
-      if (!open || kit.halted()) return;
+      if (!open || kit.halted()) return null;
     }
     if (history) {
-      status('Filling in your past jobs and schools…');
+      tell('Filling in your past jobs and schools…');
       await kit.fillPast(history,known);
       await settle();
-      if (kit.halted()) return;
+      if (kit.halted()) return null;
       open = await fillAll();
-      if (!open || kit.halted()) return;
+      if (!open || kit.halted()) return null;
     }
     for (const entry of spoiled()) await kit.fill(entry,placed.get(keyOf(entry))).catch(() => {});
     await settle(200,1500);
+    return open;
+  }
+  async function formStep() {
+    const open = await fillPage();
+    if (!open || over || kit.halted()) return;
     const guess = spoiled()[0];
     if (guess) return park('stuck',`“${guess.label.slice(0,60)}” on this form is not what you saved. Correct it here.`,() => !spoiled().length);
     if (open.length) return askFor(open);
@@ -647,7 +662,7 @@
   }
   async function main() {
     const run = await call({type:'hello'}).catch(() => null);
-    if (!run || run.stale) return;
+    if (!run || run.stale || run.guided) return globalThis.autoApplyGuide || run?.guided ? Guide.start(run) : void (globalThis.autoApplyRunner = null);
     job = run;
     memory = {...memory,...run.memory};
     document.addEventListener('click',event => {
@@ -673,5 +688,343 @@
       await round();
     }
   }
-  main().catch(() => { if (!over) finish({state:memory.pressed || memory.byHand ? 'unsure' : 'failed'}).catch(() => {}); });
+
+  // ---- beside the applicant ----
+  const Guide = (() => {
+    let begun = false, busy = false, info = null, sending = 0, said = '', ended = false, shown = '';
+    let left = new Map();
+    const seen = new Set();
+    /** The posting as search engines get it. Many career sites describe a job that way. */
+    function described() {
+      for (const script of document.querySelectorAll('script[type="application/ld+json"]')) {
+        try {
+          const found = [JSON.parse(script.textContent)].flat().flatMap(item => item?.['@graph'] || item).find(item => /JobPosting/.test(String(item?.['@type'])));
+          if (!found) continue;
+          const place = [found.jobLocation].flat()[0]?.address;
+          return {title:tidy(found.title),company:tidy(found.hiringOrganization?.name || (typeof found.hiringOrganization === 'string' ? found.hiringOrganization : '')),
+            location:tidy(typeof place === 'string' ? place : [place?.addressLocality,place?.addressRegion,place?.addressCountry?.name || place?.addressCountry].filter(value => typeof value === 'string').join(', ')),text:typeof found.description === 'string' ? found.description : ''};
+        } catch { /* Not a posting. */ }
+      }
+      return null;
+    }
+    function page(full = false) {
+      const meta = name => tidy(document.querySelector(`meta[property="${name}"]`)?.content);
+      const own = described(), name = tidy(document.title);
+      const heading = tidy([...document.querySelectorAll('h1,[data-automation-id=jobPostingHeader],h2.posting-headline,.posting-headline h2')].find(el => kit.visible(el))?.innerText);
+      const at = /^(?:job application for )?(.+?) (?:at|@) (.+?)(?: [|–-] .*)?$/i.exec(name);
+      // "Company - Title" and "Title | Company": what is left without the title is the employer.
+      const rest = heading && name.includes(heading) ? tidy(name.replace(heading,' ').replace(/\b(?:careers?|jobs?|job (?:board|openings?)|apply)\b/gi,' ').replace(/[|–—:-]+/g,' ')) : '';
+      const text = own?.text || (full ? document.body?.innerText.slice(0,24000) : '');
+      return {url:location.href.split('#')[0].slice(0,2048),title:(own?.title || (heading && heading.length < 160 ? heading : '') || at?.[1] || meta('og:title') || name).slice(0,200),
+        company:(own?.company || at?.[2] || meta('og:site_name') || (rest.length > 1 && rest.length < 60 ? rest : '')).slice(0,130),location:(own?.location || '').slice(0,190),text:text.slice(0,48000)};
+    }
+    async function ask(body) {
+      const reply = await call({type:'ask',body}).catch(() => null);
+      if (!reply || reply.away || reply.signedOut) throw new Error('away');
+      if (reply.stale) throw new Error('stale');
+      return reply;
+    }
+    const fieldsOf = (entries, working = false) => {
+      let next = working;
+      return entries.map((entry,i) => {
+        const done = entry.done || settledFile(entry);
+        const now = next && !done && !left.has(keyOf(entry));
+        if (now) next = false;
+        const about = `${entry.label} ${entry.hint || ''}`;
+        const label = !isFile(entry) ? entry.label : /cover|letter/i.test(about) ? 'Cover letter' : /r[eé]sum[eé]|\bcv\b/i.test(about) ? 'Résumé' : entry.label;
+        return {i,label:label.replace(/\s*[*✱]\s*$/,'').slice(0,240),required:!!entry.required,done,...(now ? {busy:true} : {})};
+      });
+    };
+    /** What a field holds now, in the words an applicant would use. */
+    function valueOf(entry) {
+      const text = el => tidy(el?.textContent);
+      switch (entry.kind) {
+        case 'text': case 'textarea': return entry.parts ? '' : entry.el.value.trim();
+        case 'select': return text(entry.el.selectedOptions[0]);
+        case 'radio': case 'list': return entry.items.map((el,i) => el.checked || el.getAttribute('aria-checked') === 'true' ? entry.options[i] : '').filter(Boolean).join('; ');
+        case 'buttons': return entry.options[entry.items.findIndex(el => /true/.test(`${el.getAttribute('aria-pressed')}${el.getAttribute('aria-checked')}`) || /active|selected/i.test(el.className))] || '';
+        case 'pick': return text(entry.el);
+        case 'combo': return text(entry.el.closest('[class*="control"]')?.querySelector('[class*="single-value"],[class*="singleValue"]')) || tidy(entry.el.value);
+        default: return '';
+      }
+    }
+    /** Keeps answers the applicant gave to questions AutoApply had none for. */
+    async function learn() {
+      if (!left.size || panel.state.keep === false) return;
+      const items = entriesNow().filter(entry => entry.done && left.has(keyOf(entry)) && !['file','agree'].includes(entry.kind)).map(entry => ({label:entry.label,kind:entry.kind,value:valueOf(entry)})).filter(item => item.value);
+      if (items.length) await ask({what:'learn',items}).catch(() => {});
+    }
+    const sentNow = () => SENT.test(pageText()) && !entriesNow().filter(entry => entry.required).length;
+    function foot(entries) {
+      if (!begun || busy || ended) return null;
+      const open = missing(entries).length, secret = kit.passwords().some(el => !el.value), boxes = kit.codeBoxes().length;
+      if (sending) return {label:'Waiting for the confirmation…',disabled:true};
+      const target = kit.onward([...entries,...kit.passwords().map(asEntry)]) || kit.control(NEXT,entries) || kit.control(SEND,entries);
+      const last = target && SEND.test(plain(caption(target)));
+      const label = last ? 'Submit application' : 'Continue application';
+      if (open) return {hint:`Complete ${open} required ${open === 1 ? 'field' : 'fields'} to continue`,label,disabled:true};
+      if (boxes) return {hint:'Enter the code from the employer’s email',label,disabled:true};
+      if (secret) return {hint:'Choose a password for this employer',label,disabled:true};
+      if (kit.challenge()) return {hint:'Complete the security check on the page',label,disabled:true};
+      return target ? {label,kind:last ? 'send' : 'next',hint:last ? 'Look over the form first' : ''} : null;
+    }
+    const phaseOf = entries => {
+      if (isForm(entries) || begun && (entries.length || kit.passwords().length || kit.codeBoxes().length)) return 'form';
+      return opener() ? 'posting' : begun ? 'form' : 'none';
+    };
+    async function look(full = false) {
+      const about = page(true);
+      try {
+        const reply = await ask({what:'look',page:full || !begun ? about : {...about,text:''}});
+        if (reply.empty) return panel.set({phase:'away'}), false;
+        info = reply;
+        panel.set({info:reply,job:{...reply.job,title:reply.job.title || about.title,company:reply.job.company || about.company},keep:reply.settings.keep});
+        return true;
+      } catch {
+        panel.set({phase:'away'});
+        return false;
+      }
+    }
+    async function paint() {
+      if (busy || ended || !info) return;
+      const entries = entriesNow();
+      panel.set({phase:phaseOf(entries),begun,fields:fieldsOf(entries),foot:foot(entries)});
+    }
+    async function start() {
+      if (begun) return true;
+      const reply = await call({type:'begin',page:page(true)}).catch(() => null);
+      if (reply?.ok) {
+        begun = true;
+        job = {title:panel.state.job.title,company:panel.state.job.company};
+        return true;
+      }
+      if (!reply || reply.away || reply.signedOut || reply.empty) panel.set({phase:'away'});
+      else panel.set({message:{warn:true,title:reply.busy ? 'Autopilot is on it' : 'This page can’t be tracked',text:reply.busy ? 'AutoApply is filling in this job in another tab. Stop it there first.' : 'Open the job’s own page, then try again.'}});
+      return false;
+    }
+    /** Fills in this page. Only fields that are empty, or that the site guessed wrong from the résumé. */
+    async function fill() {
+      if (busy) return;
+      busy = true;
+      kit.halt(false);
+      over = false;
+      try {
+        if (!await start()) return;
+        memory.going = true;
+        await keep();
+        const total = Math.max(1,entriesNow().length);
+        noticed = () => {
+          const entries = entriesNow(), done = entries.filter(entry => entry.done || settledFile(entry)).length;
+          panel.set({fields:fieldsOf(entries,true),part:Math.min(96,Math.round(done / Math.max(total,entries.length) * 100))});
+        };
+        panel.set({phase:'filling',begun:true,message:null,foot:{label:'Continue application',disabled:true},step:'Scanning this page…',part:4,fields:fieldsOf(entriesNow(),true),notice:'Keep it open until autofill is complete.'});
+        await fillPage(text => panel.set({step:text.replace('the form','this page')}));
+        await passwords();
+        entriesNow().forEach(entry => seen.add(keyOf(entry)));
+        left = new Map(entriesNow().filter(entry => !entry.done && !settledFile(entry)).map(entry => [keyOf(entry),true]));
+        await look();
+      } catch (error) {
+        if (error.message === 'stale') begun = false;
+        panel.set(error.message === 'away' ? {phase:'away'} : {message:{warn:true,text:error.message === 'stale' ? 'This job changed in AutoApply. Press Autofill to go on with it.' : 'Part of this page could not be filled in. Finish it yourself, or fill again.'}});
+      } finally {
+        noticed = null;
+        busy = false;
+        panel.set({notice:'',...(kit.halted() ? {message:{text:'Stopped. Nothing else is filled in.'}} : {})});
+        paint();
+      }
+    }
+    /** The employer password goes only where the applicant agreed to it. */
+    async function passwords(agree = false) {
+      const empty = kit.passwords().filter(el => !el.value);
+      if (!empty.length || kit.halted()) return;
+      const reply = await ask({what:'password',agree});
+      if (reply.password) {
+        for (const el of empty) {
+          kit.enter(el);
+          kit.write(el,reply.password);
+          kit.leave(el);
+        }
+        return;
+      }
+      if (reply.need?.id.startsWith('$site:')) panel.set({message:{title:`Use your employer password on ${location.hostname}?`,text:'It is the one you saved in AutoApply for new employer accounts.',
+        actions:[['Fill it in',() => { panel.set({message:null}); passwords(true).then(paint).catch(() => {}); },true],['Not here',() => panel.set({message:null})]]}});
+      else panel.set({message:{text:'This employer wants an account. Choose a password on the page. Save one under Personal info in AutoApply to have it filled in next time.'}});
+    }
+    function press(target) {
+      changedAt = Date.now();
+      click(target);
+    }
+    /** The big button at the bottom. It presses the form's own button. */
+    async function forward(kind) {
+      const entries = entriesNow();
+      const target = kit.onward([...entries,...kit.passwords().map(asEntry)]) || kit.control(kind === 'send' ? SEND : NEXT,entries);
+      if (!target || busy) return;
+      busy = true;
+      panel.set({message:null,foot:{label:kind === 'send' ? 'Sending…' : 'One moment…',disabled:true}});
+      await learn();
+      said = alerts();
+      if (kind === 'send') sending = memory.byHand = Date.now();
+      memory.steps++;
+      await keep();
+      const before = shape(), joining = kit.passwords().length > 1;
+      press(target);
+      await kit.until(() => shape() !== before || alerts() !== said || sentNow(),kind === 'send' ? 25000 : 15000);
+      await settle();
+      // An account was made here. Next time AutoApply signs in instead.
+      if (joining && !kit.passwords().length) await ask({what:'account'}).catch(() => {});
+      busy = false;
+      if (kind !== 'send' && shape() === before && alerts() && alerts() !== said) panel.set({message:{warn:true,title:'The form says',text:alerts().slice(0,220)}});
+    }
+    async function done() {
+      ended = true;
+      const reply = await call({type:'finish',result:{state:'sent',host:location.hostname}}).catch(() => null);
+      const more = await call({type:'ask',body:{what:'next'}}).catch(() => null);
+      memory.going = false;
+      panel.set({phase:'sent',foot:null,message:null,folded:false,next:more?.jobs || [],saved:!reply?.away});
+    }
+    async function tick() {
+      if (busy || ended || document.hidden) return;
+      const entries = entriesNow(), waiting = sending || memory.byHand;
+      if (begun && waiting && sentNow()) return done();
+      if (begun && waiting) {
+        const now = alerts(), since = Date.now() - waiting;
+        // The form came back with a message, or nothing was heard for a while.
+        if (since > 1500 && entries.length && (missing(entries).length || bad(entries).length || now && now !== said)) {
+          sending = memory.byHand = 0;
+          panel.set({message:{warn:true,title:'It was not sent yet',text:now ? now.slice(0,220) : 'Check the marked fields, then submit again.'}});
+          keep().catch(() => {});
+        } else if (since > 45000) {
+          sending = memory.byHand = 0;
+          panel.set({message:{warn:true,title:'Was it sent?',text:'The page did not show a confirmation.',actions:[['Yes, it was sent',() => applied(),true],['Not yet',() => panel.set({message:null})]]}});
+        }
+      }
+      // The next step of the same form: fill it in as well. New questions on this step too.
+      const fresh = entries.filter(entry => !seen.has(keyOf(entry)) && !entry.done);
+      const secret = kit.passwords().some(el => !el.value);
+      if (begun && memory.going && !waiting && (fresh.length || secret && !seen.has('password')) && phaseOf(entries) === 'form') {
+        if (secret) seen.add('password');
+        const key = fresh.map(keyOf).join('|');
+        if (key !== shown) {
+          shown = key;
+          return fill();
+        }
+      }
+      paint();
+    }
+    async function applied() {
+      ended = true;
+      await call({type:'ask',body:{what:'applied'}}).catch(() => {});
+      await call({type:'leave'}).catch(() => {});
+      const more = await call({type:'ask',body:{what:'next'}}).catch(() => null);
+      panel.set({phase:'sent',foot:null,message:null,next:more?.jobs || []});
+    }
+    async function view(kind) {
+      if (!await start()) return;
+      const file = await ask({what:'file',kind}).catch(() => null);
+      if (!file?.data) return panel.set({message:{warn:true,text:kind === 'letter' ? 'No letter yet.' : 'No résumé is saved in AutoApply.'}});
+      const bytes = Uint8Array.from(atob(file.data),letter => letter.charCodeAt(0));
+      const url = URL.createObjectURL(new Blob([bytes],{type:file.type}));
+      if (file.type === 'application/pdf' && window.open(url,'_blank')) return void setTimeout(() => URL.revokeObjectURL(url),120000);
+      const save = document.createElement('a');
+      save.href = url;
+      save.download = file.name;
+      save.click();
+      setTimeout(() => URL.revokeObjectURL(url),60000);
+    }
+    function reveal(i) {
+      const entry = entriesNow()[i];
+      if (!entry) return;
+      const box = entry.items ? entry.el.closest('fieldset,[role=radiogroup],[role=group]') || entry.el.parentElement : entry.el.closest('[class*="control"]') || entry.el;
+      const target = box?.getBoundingClientRect().width > 3 ? box : entry.el.parentElement || entry.el;
+      target.scrollIntoView({block:'center',behavior:'smooth'});
+      const {outline,outlineOffset} = target.style;
+      target.style.outline = '3px solid #23b1cc';
+      target.style.outlineOffset = '4px';
+      setTimeout(() => { Object.assign(target.style,{outline,outlineOffset}); },2200);
+      entry.el.focus({preventScroll:true});
+    }
+    /** The résumé was changed after it was attached. The form gets the new one. */
+    async function reattach() {
+      const entries = begun ? entriesNow().filter(entry => isFile(entry) && (entry.done || settledFile(entry)) && /r[eé]sum[eé]|\bcv\b/i.test(`${entry.label} ${entry.hint || ''}`)) : [];
+      if (!entries.length) return;
+      const reply = await ask({what:'answers',fields:entries.map(describe)});
+      for (const file of reply.files || []) {
+        const entry = entries[file.i];
+        if (entry) kit.attach(entry,{name:file.name,type:file.type,bytes:Uint8Array.from(atob(file.data),letter => letter.charCodeAt(0))});
+      }
+    }
+    const act = work => (...args) => { Promise.resolve(work(...args)).catch(() => panel.set({message:{warn:true,text:'That did not work. Try again.'}})); };
+    const handlers = {
+      fold:folded => call({type:'fold',folded}).catch(() => {}),site:() => call({type:'site'}),tracker:() => call({type:'site',tab:'tracker'}),profile:() => call({type:'site',tab:'profile'}),settings:() => call({type:'options'}),
+      again:act(async () => { panel.set({phase:'load'}); if (await look(true)) paint(); }),
+      start:act(async () => {
+        const target = opener();
+        if (!await start()) return;
+        memory.going = true;
+        memory.openedAt = Date.now();
+        await keep();
+        await look(true);
+        if (!target) return fill();
+        const before = shape(), href = target.nodeName === 'A' && target.href;
+        if (href && /^https:/.test(href) && target.target && target.target !== '_self') return location.assign(href);
+        press(target);
+        await kit.until(() => shape() !== before,9000);
+      }),
+      fill:act(fill),forward:act(forward),stop:() => kit.halt(true),reveal,view:act(view),applied:act(applied),
+      keep:on => { panel.set({keep:on}); },
+      have:act(async word => { info = await ask({what:'have',word:word.name,kind:word.kind,page:page(true)}); panel.set({info}); }),
+      choose:act(async id => { if (!await start()) return; await ask({what:'choose',id}); await reattach(); await look(); }),
+      tailor:act(async () => {
+        if (!await start()) return;
+        panel.set({working:'tailor'});
+        const reply = await ask({what:'tailor'}).finally(() => panel.set({working:''}));
+        if (reply.error) return panel.set({tab:'fill',message:{warn:true,text:reply.error === 'history' ? 'Check your work history once in AutoApply. Then a résumé can be made for each job.' : reply.error === 'thin' ? 'This page says too little about the job. Open its posting first.' : 'The résumé could not be made.'}});
+        await reattach();
+        await look();
+        panel.set({message:{text:`Made for this job. ${reply.covered} of ${reply.total} keywords. Look at it before you send it.`}});
+      }),
+      copy:act(async (value,i) => {
+        await navigator.clipboard.writeText(value);
+        panel.set({copied:i});
+        setTimeout(() => panel.set({copied:''}),1500);
+      }),
+      report:act(async text => {
+        if (!text.trim()) return;
+        const reply = await ask({what:'report',text,page:page(),step:panel.state.phase});
+        panel.set({tab:'fill',report:'',message:reply.ok ? {text:'Thank you. The report goes out the next time AutoApply is open.'} : {warn:true,text:'The report could not be saved.'}});
+      })
+    };
+    async function start0(run) {
+      self.guided = true;
+      self.open = () => { panel.fold(false); };
+      begun = !!run?.guided;
+      if (begun) memory = {...memory,...run.memory};
+      job = run?.guided ? run : {};
+      panel = AutoApplyPanel(handlers);
+      site = ask;
+      panel.set({phase:'load',begun,folded:run?.fold === true || !run?.guided && globalThis.autoApplyFolded === true});
+      document.addEventListener('click',event => {
+        if (!event.isTrusted || !begun || busy) return;
+        const el = event.composedPath().find(item => item.matches?.('button,a,input[type=submit],input[type=button],[role=button]'));
+        if (!el || el === panel.host) return;
+        // The applicant pressed the form's own button. Keep the new answers, and watch for the confirmation.
+        if (kit.onward(entriesNow()) === el || SEND.test(plain(caption(el)))) learn().catch(() => {});
+        if (SEND.test(plain(caption(el))) && isForm(entriesNow())) {
+          said = alerts();
+          memory.byHand = Date.now();
+          keep().catch(() => {});
+        }
+      },true);
+      await settle(300,4000);
+      if (!await look(true)) return;
+      for (;;) {
+        await tick();
+        if (ended) return;
+        await slow(900);
+      }
+    }
+    return {start:start0};
+  })();
+
+  main().catch(() => { if (!over && !self.guided) finish({state:memory.pressed || memory.byHand ? 'unsure' : 'failed'}).catch(() => {}); });
 })();

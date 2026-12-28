@@ -31,17 +31,17 @@ function lockDashboard(clear) {
   leaveDesk = null;
   dashboardReady = false;
   CareerIndex.cancel(true);
-  S.account = S.user = S.userId = S.drawer = S.feed = S.feedData = S.filter = null;
+  S.account = S.user = S.userId = S.drawer = S.feed = S.feedData = S.track = S.match = S.onChange = S.onPaint = S.redraw = null;
   $('#dashboard').hidden = true;
   $('#signin').hidden = false;
   closeDrawer();
   closeMenu();
-  for (const selector of ['#main','#nav','#userSel','#modal','#toasts','#menuHead','#menuNav','#acct','#device-panel']) {
+  Pop.close();
+  Onboarding.close();
+  for (const selector of ['#main','#nav','#topside','#avatar','#modal','#toasts','#menuHead','#menuNav','#acct','#device-panel']) {
     $(selector).replaceChildren();
   }
-  $('#avatar').textContent = '?';
   $('#device-panel').hidden = true;
-  document.body.classList.remove('has-progress');
   document.title = 'Sign in · AutoApply';
 }
 async function openDashboard(account, active) {
@@ -53,7 +53,8 @@ async function openDashboard(account, active) {
   if (dashboardReady && S.account?.id === account.id) {
     const changedRole = account.role !== S.account.role;
     S.account = account;
-    if (changedRole && S.tab === 'family' && account.role !== 'admin') visit('jobs');
+    if (changedRole && adminTabs.has(S.tab) && account.role !== 'admin') visit('home');
+    else if (changedRole) render();
     else renderMenu();
     return;
   }
@@ -87,21 +88,20 @@ async function openDashboard(account, active) {
   leaveDesk?.();
   leaveDesk = Desk.listen(syncProfile);
   dashboardReady = true;
+  const wanted = location.hash.slice(1);
   showPerson(person);
   $('#signin').hidden = true;
   $('#signin').replaceChildren();
   $('#dashboard').hidden = false;
-  if (location.hash === '#queue') {
-    history.replaceState(null,'',location.pathname);
-    visit('queue');
-  }
-  if (warning) toast('Some older profiles could not be loaded. Try “Check for saved profiles” under Device data.');
-  else if (restored > 1) toast('Your saved profiles are available under Applying as.');
+  if (allowedTab(moved[wanted] || wanted)) visit(wanted,{push:false});
+  if (account.role !== 'admin') return;
+  if (warning) toast('Some older profiles could not be loaded. Try again under Admin.');
+  else if (restored > 1) toast('Your saved profiles are under Admin.');
 }
 Account.start(openDashboard,lockDashboard);
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('./offline-shell.js',{scope:'./',updateViaCache:'none'}).catch(()=>{});
   navigator.serviceWorker.addEventListener('message',event=>{
-    if (event.data === 'open-queue' && S.account) visit('queue');
+    if (event.data === 'open-queue' && S.account) visit('autopilot');
   });
 }

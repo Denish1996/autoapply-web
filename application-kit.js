@@ -60,6 +60,8 @@ const ApplicationKit = (() => {
       location:clean(raw.location).slice(0,480), countryCode:clean(raw.countryCode).slice(0,3),
       postedAt:raw.postedAt, application_deadline:raw.application_deadline || raw.validThrough,
       catalog:raw.catalog, indexedAt:raw.indexedAt, employment:raw.employment, workplace:raw.workplace,
+      ...(raw.pay?.min > 0 && raw.pay.per ? {pay:{min:raw.pay.min,max:raw.pay.max,currency:clean(raw.pay.currency).slice(0,3),per:clean(raw.pay.per).slice(0,5)}} : {}),
+      ...(safeLink(raw.site) ? {site:safeLink(raw.site)} : {}),
       detailRef:Number.isSafeInteger(raw.detailRef?.row) && raw.detailRef.row >= 0 &&
         typeof raw.detailRef.version === 'string' && raw.detailRef.version.length < 160 ? raw.detailRef : null,
       ats:clean(raw.ats), board:clean(raw.board), externalId:clean(raw.externalId),
@@ -233,7 +235,7 @@ const ApplicationKit = (() => {
       clearTimeout(idle);
       if (signal.aborted) return end('');
       try {
-        reader ||= new Worker('./career-index-v1.js?v=8');
+        reader ||= new Worker('./career-index-v1.js?v=9');
         signal.addEventListener('abort',stop,{once:true});
         reader.onmessage = event => end(event.data.description);
         reader.onerror = stop;

@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "AutoApply for Job Applications",
   "short_name": "AutoApply",
-  "version": "1.1.0",
-  "description": "Fills in and submits employers’ job application forms with the details you saved in AutoApply.",
+  "version": "2.0.0",
+  "description": "Fills in employers’ job application forms with the details you saved in AutoApply, and shows how your résumé fits.",
   "minimum_chrome_version": "120",
   "icons": {
     "16": "icons/icon-16.png",
@@ -24,9 +24,11 @@
     "service_worker": "background.js"
   },
   "permissions": [
+    "activeTab",
     "scripting",
     "storage",
-    "notifications"
+    "notifications",
+    "offscreen"
   ],
   "host_permissions": [
     "https://denish1996.github.io/autoapply-web/*",
@@ -58,6 +60,39 @@
         "page.js"
       ],
       "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://denish1996.github.io/autoapply-web/copilot.html*"
+      ],
+      "js": [
+        "page.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "https://*.greenhouse.io/*",
+        "https://*.lever.co/*",
+        "https://*.ashbyhq.com/*",
+        "https://*.workable.com/*",
+        "https://*.smartrecruiters.com/*",
+        "https://*.myworkdayjobs.com/*",
+        "https://*.myworkdaysite.com/*",
+        "https://*.icims.com/*",
+        "https://*.recruitee.com/*",
+        "https://*.careers-page.com/*",
+        "https://*.jobvite.com/*",
+        "https://*.bamboohr.com/*",
+        "https://*.teamtailor.com/*",
+        "https://*.breezy.hr/*",
+        "https://*.applytojob.com/*"
+      ],
+      "js": [
+        "guide.js"
+      ],
+      "run_at": "document_idle"
     }
   ]
 }

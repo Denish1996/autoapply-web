@@ -1,6 +1,6 @@
 // The only external requests here are anonymous HEAD and byte ranges of fixed
 // public, daily CC0 datasets (https://data.stapply.ai). The search stays local.
-importScripts('./vendor/column-reader-v1.js', './country-index-v1.js', './job-countries-v1.js', './job-search-v1.js?device=3');
+importScripts('./vendor/column-reader-v1.js', './country-index-v1.js', './job-countries-v1.js?v=9', './job-search-v1.js?v=9', './places-v1.js?v=9', './job-facts.js?v=9');
 const day = 86400000;
 const files = new Map();
 const blocks = new Map();
@@ -15,6 +15,23 @@ const compressors = {
 function request(url, signal, options) {
   return fetch(url, {credentials:'omit', referrerPolicy:'no-referrer', redirect:'error',
     signal:AbortSignal.any([signal, AbortSignal.timeout(12500)]), ...options});
+}
+// The index changes once a day. What was read stays on this device until then, so another
+// search or filter does not download it again. Only public postings are kept here.
+const diskName = 'autoapply-index-v1';
+const diskKey = (source, version, range) => new URL(`./index-cache/${source}/${encodeURIComponent(version)}/${range}`,self.location).href;
+async function fromDisk(key) {
+  try { return await (await (await caches.open(diskName)).match(key))?.arrayBuffer() || null; } catch { return null; }
+}
+async function toDisk(key, block) {
+  try { await (await caches.open(diskName)).put(key,new Response(block)); } catch { /* No room. It is read again next time. */ }
+}
+/** Yesterday's copy of a source is of no use any more. */
+async function tidyDisk(source, version) {
+  try {
+    const disk = await caches.open(diskName), now = diskKey(source,version,'');
+    for (const {url} of await disk.keys()) if (url.includes(`/index-cache/${source}/`) && !url.startsWith(now)) await disk.delete(url);
+  } catch { /* Nothing kept. */ }
 }
 async function open(source, signal) {
   const prev = files.get(source);
@@ -31,6 +48,10 @@ async function open(source, signal) {
     if (start < 0 || end > byteLength || end <= start || end - start > 4_000_000) throw new Error('Invalid range');
     const key = `${source}:${version}:${start}:${end}`;
     if (blocks.has(key)) return blocks.get(key);
+    const place = diskKey(source,version,`${start}-${end}`);
+    const kept = await fromDisk(place);
+    signal.throwIfAborted();
+    if (kept?.byteLength === end - start) return kept;
     const response = await request(url,signal,{headers:{Range:`bytes=${start}-${end-1}`}});
     if (response.status !== 206 || response.headers.get('etag') !== version ||
         response.headers.get('content-range') !== `bytes ${start}-${end-1}/${byteLength}`) {
@@ -50,6 +71,7 @@ async function open(source, signal) {
     }
     if (!blocks.has(key)) held += block.byteLength;
     blocks.set(key,block);
+    toDisk(place,block);
     return block;
   }
   const file = {byteLength, slice:(start,end=byteLength) => range(start,end,signal)};
@@ -64,6 +86,7 @@ async function open(source, signal) {
     return {start, end:offset, cols};
   });
   const entry = {source, groups, byteLength, updated, version, metadata, range, created:Date.now()};
+  if (prev?.version !== version) tidyDisk(source,version);
   files.set(source,entry);
   return entry;
 }
@@ -73,7 +96,8 @@ async function open(source, signal) {
 async function readGroup(index, group, signal) {
   const {start, end, cols} = group;
   const fields = ['url','title','company','location','country_iso','posted_at'];
-  for (const key of ['employment_type','is_remote','application_deadline','workplace_type']) {
+  for (const key of ['employment_type','is_remote','application_deadline','workplace_type','company_website',
+    'salary_min','salary_max','salary_currency','salary_period','salary_summary']) {
     if (cols[key] && Number(cols[key].statistics?.null_count) !== end-start) fields.push(key);
   }
   // Recruitee names the board behind an employer's own domain only in this small column.
@@ -89,7 +113,7 @@ async function readGroup(index, group, signal) {
   const runs = [];
   for (const segment of segments) {
     const last = runs.at(-1);
-    if (last && segment.left-last.right < 400_000 && segment.right-last.left < 2_000_000 &&
+    if (last && segment.left-last.right < 90_000 && segment.right-last.left < 2_000_000 &&
         !['description','raw'].filter(name => !fields.includes(name)).some(name => {
           const col = cols[name];
           const at = Number(col?.dictionary_page_offset ?? col?.data_page_offset);
@@ -107,7 +131,7 @@ async function readGroup(index, group, signal) {
   }};
   return ColumnReader.parquetReadObjects({file,metadata:index.metadata,columns:fields,compressors,rowStart:start,rowEnd:end});
 }
-const employmentTypes = {fulltime:'fulltime',parttime:'parttime',contract:'contract',contractor:'contract',intern:'internship',internship:'internship'};
+const employmentTypes = {fulltime:'fulltime',parttime:'parttime',contract:'contract',contractor:'contract',temporary:'contract',intern:'internship',internship:'internship'};
 // Some feeds arrive with "Workers? Safety" for an apostrophe and all-lowercase titles.
 const restore = value => String(value).trim().replace(/(\p{L})\?(?=\p{Ll}|s? \p{Lu})/gu,'$1’');
 const heading = value => {
@@ -129,7 +153,8 @@ function select(raw, index, filter, plan, now) {
   if (filter.verified && !checked.has(index.source)) return;
   const country = String(raw.country_iso || '').toUpperCase();
   const multi = /[;|·/]/.test(raw.location);
-  if (filter.country && country && country !== filter.country && !multi) return;
+  const {codes,places} = filter;
+  if (codes.length && country && !codes.includes(country) && !multi) return;
   // Manatal lists no dates. Those jobs stay hidden until the employer's board confirms
   // that they were added inside the chosen period.
   const undated = index.source === 'manatal';
@@ -137,7 +162,7 @@ function select(raw, index, filter, plan, now) {
   if (!posted || posted > now + 300000 || now-posted > (filter.days || 30)*day) return;
   const deadline = raw.application_deadline;
   if (deadline && (!Date.parse(deadline) || Date.parse(deadline) < now)) return;
-  if (!plan.clauses.length && !filter.country && !undated && now-posted > 7*day) return;
+  if (!plan.clauses.length && !places.length && !undated && now-posted > 7*day) return;
   const evidence = plan.clauses.length ? JobSearch.evidence(raw,plan,filter) : {rank:0,reason:'Recent posting',term:''};
   if (!evidence || prospect.test(raw.title) || prospect.test(raw.company)) return;
   const url = JobSearch.safeListing(index.source,raw.url);
@@ -149,6 +174,10 @@ function select(raw, index, filter, plan, now) {
     postedAt:raw.posted_at, application_deadline:deadline, indexedAt:index.updated,
     freshness:{time:undated ? 0 : posted,label:'Posted',live:false,changed:false}, autoApply:false
   };
+  const paid = JobFacts.pay(raw,country);
+  if (paid) job.pay = paid;
+  if (typeof raw.company_website === 'string' && /^https?:\/\/[^\s]{4,160}$/.test(raw.company_website)) job.site = raw.company_website;
+  if (!JobFacts.fits(job,filter)) return;
   if (undated) Object.assign(job,{needsCheck:true,checkDays:filter.days || 30});
   // Only use matching, public board URLs for optional live confirmation.
   const endpoint = new URL(url);
@@ -168,12 +197,11 @@ function select(raw, index, filter, plan, now) {
   const style = `${raw.workplace_type || ''} ${job.location} ${job.title}`;
   job.workplace = /\bhybrid\b/i.test(style) ? 'hybrid' : raw.is_remote || /\bremote\b/i.test(style) ? 'remote' :
     /\bon[-_ ]?site\b/i.test(style) ? 'onsite' : '';
-  if (!JobCountries.matches(job,filter.country) || !JobSearch.allowed(job,filter)) return;
-  if (filter.country && multi) {
-    const places = job.location.split(/\s*[;|·/]\s*/);
-    const relevant = places.filter(location => JobCountries.matches({location},filter.country));
+  if (!Places.match(job,places) || !JobSearch.allowed(job,filter)) return;
+  if (codes.length && multi) {
+    const parts = job.location.split(/\s*[;|·/]\s*/);
+    const relevant = parts.filter(location => codes.some(code => JobCountries.matches({location},code)));
     if (relevant.length) job.location = relevant.join(' · ');
-    if (filter.where && !JobSearch.allowed(job,filter)) return;
   }
   return job;
 }
@@ -190,11 +218,13 @@ function schedule(indexes, config) {
   return order;
 }
 async function search(message, signal) {
-  const {seq, filter, page} = message;
+  const {seq, page} = message;
+  const places = Places.compile(message.filter.places);
+  const filter = {...message.filter,places,codes:Places.codes(places)};
   const plan = JobSearch.compile(filter.query);
   const sources = filter.direct ? ['recruitee','manatal'] : filter.verified ? ['greenhouse','ashby','recruitee','manatal'] :
     ['workday','greenhouse','phenom','recruitee'];
-  if (!filter.direct && !filter.verified && (!filter.country || filter.country === 'CA')) sources.unshift('jobbankca');
+  if (!filter.direct && !filter.verified && (!filter.codes.length || filter.codes.includes('CA'))) sources.unshift('jobbankca');
   if (page > 0 && !filter.verified && !filter.direct) sources.push('manatal','ashby','lever');
   let failed = 0;
   const available = await Promise.all(sources.map(async source => {

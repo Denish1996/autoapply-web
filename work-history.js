@@ -170,6 +170,7 @@ if (typeof VIEWS !== 'undefined') (() => {
     return Object.assign(WorkHistory.clean({...out,summary:own('summary'),certificates:lines(own('certificates')),languages:csvWords(own('languages'))}),{at:Date.now()});
   }
   VIEWS.history = async v => {
+    v.className = 'page narrow';
     const person = S.user;
     const owner = person.id, revision = person.settingsRevision;
     const saved = person.profile.history;
@@ -194,7 +195,7 @@ if (typeof VIEWS !== 'undefined') (() => {
     v.innerHTML = `<div class="page-head"><h1>${checked ? 'Work history' : 'Check your work history'}</h1></div>
       <p class="sub">${checked ? 'Tailored résumés and forms that ask for past jobs use this.' : added ? `AutoApply read ${added} from ${esc(source.name)}. Correct anything that is wrong. After you save, it makes a résumé for each job from this.` :
         'Add your jobs and schools once. AutoApply makes a résumé for each job from them.'} It stays in this browser.</p>
-      <form id="historyForm">
+      <form id="historyForm" class="stack">
         ${section('work','Jobs','Add job',history.work.map(job => jobBlock(job,!checked && (!job.title || !job.company || !job.from))),history.work.some(vague) ? 'Some dates have no month. Many employers ask for it, so add it where you can.' : '')}
         ${section('schools','Education','Add school',history.schools.map(study => schoolBlock(study,!checked && !study.school)))}
         <section class="card"><h2>Skills and more</h2><div class="form">
@@ -205,7 +206,7 @@ if (typeof VIEWS !== 'undefined') (() => {
         ${section('projects','Projects','Add project',history.projects.map(project => projectBlock(project)))}
         ${section('extras','Other sections','Add section',history.extras.map(extra => extraBlock(extra)),'Volunteering, awards and anything else from your résumé.')}
         ${spare.length ? `<section class="card"><h2>Lines without a place</h2><p class="muted">These were on your résumé, but it wasn’t clear where they belong. Copy what matters into a section above.</p><ul class="plain-list">${spare.slice(0,14).map(own => `<li>${esc(own)}</li>`).join('')}</ul></section>` : ''}
-        <div class="row save-actions sticky-save"><button class="btn primary" id="saveHistory">${checked ? 'Save work history' : 'Looks right, save'}</button>${person.resumes.length && checked ? button('rereadResume','Read my résumé again') : tabButton('jobs','Later','ghost')}</div>
+        <div class="row save-actions sticky-save"><button class="btn primary" id="saveHistory">${checked ? 'Save work history' : 'Looks right, save'}</button>${person.resumes.length && checked ? button('rereadResume','Read my résumé again') : tabButton('home','Later','ghost')}</div>
       </form>`;
     const form = $('#historyForm',v);
     form.onclick = event => {
@@ -239,7 +240,7 @@ if (typeof VIEWS !== 'undefined') (() => {
           current.profile.skills = words;
         },false,revision);
         toast(checked ? 'Work history saved.' : 'Saved. Each job you apply to now gets its own résumé.');
-        if (owner === S.userId) visit(checked ? 'history' : 'resumes');
+        if (owner === S.userId) visit(checked ? 'profile' : 'matches');
       } catch (error) {
         fail(error);
         send.disabled = false;
@@ -257,8 +258,7 @@ if (typeof VIEWS !== 'undefined') (() => {
   };
   actions.skipTailor = async () => {
     await Desk.change(S.userId,person => { person.tailor = false; });
-    toast('Your own résumé file will be sent. Turn tailoring on again under Résumés.');
-    render();
+    toast('Your own résumé file will be sent. Turn this on again under Documents.');
   };
 })();
 /** Shown where things wait for the applicant, never on the job list. */

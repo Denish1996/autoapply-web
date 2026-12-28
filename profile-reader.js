@@ -87,7 +87,7 @@ const ProfileReader = (() => {
       const parts = (nameLine === nameLine.toUpperCase() ? titleCase(nameLine) : nameLine).split(/\s+/);
       p.firstName = parts[0]; p.lastName = parts.slice(1).join(" "); found.push("name");
     } else {
-      // glued first line like "DenishKakadiya": split on the capital
+    // glued first line like "CaseyTester": split on the capital
       const glued = lines[0]?.match(/^([A-Z][a-z]+)([A-Z][a-z]+)$/);
       if (glued) { p.firstName = glued[1]; p.lastName = glued[2]; found.push("name"); }
     }
@@ -98,7 +98,15 @@ const ProfileReader = (() => {
     const m1 = lines.slice(0, 6).map((l) => l.match(cityRe)).find((m) => m && (PROVINCES[m[2]] || STATES[m[2]])); // per line, so the name line can't join in
     const m2 = head.match(/\b([A-Z]{2}),?\s*(Canada|USA|United States)\b/);
     const country = COUNTRIES.find((c) => new RegExp(`\\b${c}\\b`).test(head));
-    if (m1 && (PROVINCES[m1[2]] || STATES[m1[2]])) {
+    // "Toronto, Ontario, Canada" and "Austin, Texas"
+    const names = [...Object.values(PROVINCES),...Object.values(STATES)].sort((a,b) => b.length - a.length).join('|');
+    const m0 = lines.slice(0, 6).map((l) => l.match(new RegExp(`([A-Z][A-Za-zÀ-ÿ.' -]{1,30}),\\s*(${names})\\b`))).find(Boolean);
+    if (m0) {
+      const city = m0[1].split(/[·|•]/).pop().trim();
+      if (city && !/linkedin|http/i.test(city)) p.location.city = city;
+      p.location.state = m0[2];
+      p.location.country = Object.values(PROVINCES).includes(m0[2]) ? "Canada" : "United States";
+    } else if (m1 && (PROVINCES[m1[2]] || STATES[m1[2]])) {
       const city = m1[1].split(/[·|•]/).pop().trim();
       if (city && !/linkedin|http/i.test(city)) p.location.city = city;
       p.location.state = PROVINCES[m1[2]] ?? STATES[m1[2]];

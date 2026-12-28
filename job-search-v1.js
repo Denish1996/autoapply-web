@@ -143,7 +143,9 @@ const JobSearch = (() => {
     if (!job.company || !job.title) return '';
     const first = String(job.location ?? '').split(/[,;·|(]/)[0];
     const place = clean(first).replace(/\s+(?:canada|ontario|quebec|usa|united states|remote|hybrid)$/, '').split(' ').slice(0,2).join(' ');
-    const company = clean(job.company).replace(/ (inc|corp|ltd|llc|limited|corporation)$/,'');
+    // "Mock Water (AW)" and "Mock Water (Agency feed)" are one employer, and so are a bank and its initials.
+    const name = clean(String(job.company).replace(/\([^)]*\)/g,' ')).replace(/ (inc|corp|ltd|llc|limited|corporation|scientific)$/,'');
+    const company = {'royal bank of canada':'rbc','td synnex':'synnex','toronto dominion bank':'td','bank of montreal':'bmo'}[name] || name;
     return [company, clean(job.title), place].join('|');
   }
   function safeListing(source, raw) {
@@ -176,7 +178,8 @@ const JobSearch = (() => {
     if (filters.companies?.length && !filters.companies.some(item => clean(item) === company)) return false;
     if (filters.where && !filters.where.split(';').some(city => contained(clean(job.location),clean(city)))) return false;
     if (filters.emp?.length && !filters.emp.includes(job.employment)) return false;
-    if (filters.workplace && filters.workplace !== job.workplace) return false;
+    const styles = [].concat(filters.workplace || []);
+    if (styles.length && !styles.includes(job.workplace)) return false;
     if (filters.noclear && /\b(clearance|cleared|secret|ts sci)\b/.test(value)) return false;
     return true;
   }
