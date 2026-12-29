@@ -123,7 +123,9 @@ const JobSearch = (() => {
         const path = pathname.toLowerCase().replace(/\/(apply|application)\/?$/, '').replace(/\/$/,'');
         const gh = searchParams.get('gh_jid') || (hostname.endsWith('.greenhouse.io') && path.match(/\/jobs\/(\d+)$/)?.[1]);
         if (gh) return 'gh:' + gh;
-        if (hostname.endsWith('.myworkdayjobs.com') && path.includes('/job/')) return hostname + path.slice(path.indexOf('/job/'));
+        // Its form lives below the posting: /job/…/apply/applyManually.
+        if (hostname.endsWith('.myworkdayjobs.com') && path.includes('/job/')) return hostname + path.slice(path.indexOf('/job/')).replace(/\/apply\/.*$/,'');
+        if (hostname.endsWith('.myworkdaysite.com') && path.includes('/job/')) return hostname + path.replace(/^\/[a-z]{2}(?:-[a-z]{2})?(?=\/recruiting\/)/,'').replace(/\/apply\/.*$/,'');
         const id = searchParams.get('jobId') || searchParams.get('jobid') || searchParams.get('id');
         if (id) return hostname + path + '?' + id;
         for (const param of [...searchParams.keys()]) {

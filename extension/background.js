@@ -23,7 +23,7 @@ function runs(change) {
   return next;
 }
 const recordOf = tabId => runs(all => all[tabId]);
-const settings = async () => ({gmail:false,panel:'open',...(await chrome.storage.local.get(['gmail','panel']))});
+const settings = async () => ({gmail:false,panel:'open',alone:true,width:344,...(await chrome.storage.local.get(['gmail','panel','alone','width']))});
 /** Small facts about a tab for this browser session, such as a panel that was put away. */
 async function tabNotes(change) {
   const {tabs = {}} = await chrome.storage.session.get('tabs');
@@ -270,6 +270,13 @@ async function fromRunner(message, sender) {
     case 'fold':
       await tabNotes(tabs => { tabs[tabId] = {...tabs[tabId],fold:message.folded === true}; });
       return {ok:true};
+    case 'width':
+      if (Number.isInteger(message.width)) await chrome.storage.local.set({width:Math.min(900,Math.max(280,message.width))});
+      return {ok:true};
+    // The applicant pressed the employer's own Apply button. The form may open on another page of this tab.
+    case 'intent':
+      await tabNotes(tabs => { tabs[tabId] = {...tabs[tabId],asked:Date.now()}; });
+      return {ok:true};
     case 'begin': return begin(tabId,record,message,asked);
     case 'leave':
       await runs(open => { if (open[tabId]?.guided) delete open[tabId]; });
@@ -280,9 +287,13 @@ async function fromRunner(message, sender) {
       return {ok:true};
   }
   if (!record && message.type === 'ask' && ['look','have','report'].includes(message.body?.what)) return askHere({...message.body,...asked,version});
-  if (!record) return {stale:true,fold:(await tabNotes())[tabId]?.fold === true};
+  const beside = async () => {
+    const notes = (await tabNotes())[tabId] || {}, {alone,width} = await settings();
+    return {fold:notes.fold === true,asked:Date.now() - (notes.asked || 0) < 15 * 60000,alone,width};
+  };
+  if (!record) return {stale:true,...(message.type === 'hello' ? await beside() : {})};
   switch (message.type) {
-    case 'hello': return {url:record.url,title:record.run.title,company:record.run.company,memory:record.memory,waiting:record.waiting === true,guided:record.guided === true && !record.done,fold:(await tabNotes())[tabId]?.fold === true};
+    case 'hello': return {url:record.url,title:record.run.title,company:record.run.company,memory:record.memory,waiting:record.waiting === true,guided:record.guided === true && !record.done,...await beside()};
     case 'keep':
       await runs(all => { if (all[tabId]) all[tabId].memory = message.memory; });
       return {ok:true};
@@ -316,6 +327,7 @@ async function begin(tabId, record, message, asked) {
     for (const [id,other] of Object.entries(open)) if (other.guided && other.run.job === reply.run.job && Number(id) !== tabId) delete open[id];
     open[tabId] = {guided:true,site:null,url:asked.url,at:Date.now(),parked:null,status:'You are filling it in',memory:{going:true},run:{...reply.run,guided:true}};
   });
+  await tabNotes(tabs => { delete tabs[tabId]?.asked; });
   return {ok:true};
 }
 async function openSite(tab) {
@@ -350,7 +362,7 @@ async function found(tabId, record) {
 // ---- the popup ----
 const fromPopup = {
   state:async () => ({...await info(),everywhere:await chrome.permissions.contains(EVERYWHERE),
-    panel:(await settings()).panel,runs:await runs(all => Object.entries(all).filter(([,record]) => !record.done).map(([id,record]) => ({id:Number(id),title:record.run.title,company:record.run.company,status:record.status,parked:record.parked,guided:record.guided === true})))}),
+    panel:(await settings()).panel,alone:(await settings()).alone,runs:await runs(all => Object.entries(all).filter(([,record]) => !record.done).map(([id,record]) => ({id:Number(id),title:record.run.title,company:record.run.company,status:record.status,parked:record.parked,guided:record.guided === true})))}),
   // The press on the toolbar button allows this one page, whichever site it is on.
   here:async () => {
     const [tab] = await chrome.tabs.query({active:true,lastFocusedWindow:true});
@@ -371,6 +383,7 @@ const fromPopup = {
     await badge();
   },
   gmail:async ({on}) => { await chrome.storage.local.set({gmail:on === true}); },
+  alone:async ({on}) => { await chrome.storage.local.set({alone:on === true}); },
   changed:announce,
   open:() => openSite()
 };

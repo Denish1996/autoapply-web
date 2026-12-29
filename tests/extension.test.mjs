@@ -7,24 +7,30 @@ import { runInNewContext } from 'node:vm';
 
 const load = name => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
 const plain = value => JSON.parse(JSON.stringify(value));
-function site() {
-  const listeners = {};
+function site(people = null) {
+  const listeners = {}, answers = new Map();
   const window = {
     addEventListener: (type, callback) => { (listeners[type] ||= []).push(callback); },
     dispatchEvent: () => true,
-    postMessage: () => {}
+    postMessage: message => { if (message.type === 'reply') answers.get(message.id)?.(message.data); }
   };
   const location = { origin: 'https://denish1996.github.io' };
   const document = { getElementById: () => null, addEventListener: () => {}, visibilityState: 'visible', hidden: false };
   const context = { document, URL, AbortSignal, Date, window, location, Event, CustomEvent, clearTimeout,
     setTimeout: (callback, ms) => setTimeout(callback, ms).unref(),
-    navigator: { onLine: true }, Desk: { key: () => 'mock-key', current: () => null }, Vault: {} };
+    navigator: { onLine: true }, Desk: { key: () => 'mock-key', current: () => null, permitted: () => !!people, get: async id => people?.[id], change: async () => ({}) }, Vault: {} };
   const api = runInNewContext(['country-index-v1.js', 'job-countries-v1.js', 'job-search-v1.js', 'application-materials.js',
     'application-kit.js', 'form-answers.js', 'direct-apply.js', 'letter-file.js', 'resume-tailor.js', 'work-history.js', 'bridge.js', 'extension-link.js', 'device-queue.js'
   ].map(load).join('\n') + '\n({Extension,FormAnswers,Bridge,DeviceQueue})', context);
   const connect = origins => listeners.message.forEach(callback => callback({ source: window, origin: location.origin,
     data: { autoapplyExtension: 1, type: 'info', data: { version: '1.0.0', origins, gmail: false } } }));
-  return { ...api, connect };
+  /** A question from an employer's page, the way the extension passes it on. */
+  const ask = data => new Promise(done => {
+    const id = `ask-${answers.size}`;
+    answers.set(id, done);
+    listeners.message.forEach(callback => callback({ source: window, origin: location.origin, data: { autoapplyExtension: 1, type: 'ask', id, data } }));
+  });
+  return { ...api, connect, ask };
 }
 const codes = runInNewContext(`${load('extension/codes.js')}\nCodes`, {});
 const manifest = JSON.parse(load('extension/manifest.json'));
@@ -127,6 +133,35 @@ test('missing answers are asked once each and not in circles', () => {
   const id = asked.needs[0].id;
   assert.equal(Extension.record(person(), job({ replies: { [id]: 'Excel' } }), { state: 'missing', needs: [need('Favourite tool?')] }).state, 'opened');
   assert.equal(Extension.record(person(), job(), { state: 'missing', needs: [need('Transcript', { kind: 'file' })] }).state, 'opened');
+});
+
+test('all open questions are asked together, with their whole text, and past jobs are checked once', () => {
+  const { Extension } = site();
+  const need = (label, extra = {}) => ({ label, kind: 'text', type: 'text', options: [], ...extra });
+  const policy = 'Mock Co welcomes everyone. '.repeat(20);
+  const asked = Extension.record(person(), job(), { state: 'missing', needs: [need('Do you need an adjustment?', { kind: 'combo', options: ['Yes', 'No'], about: `${policy}Do you need an adjustment?` }), need('Which office?'), need('Which team?')] });
+  assert.deepEqual([asked.needs.length, asked.note], [3, '3 answers are missing.']);
+  assert(asked.needs[0].about.startsWith('Mock Co welcomes') && !('about' in asked.needs[1]));
+  const refused = Extension.record(person(), job(), { state: 'missing', needs: [need('Phone', { wrong: true })] });
+  assert.equal(refused.note, 'The form did not accept: Phone');
+  const history = Extension.record(person(), job(), { state: 'missing', needs: [{ label: '', kind: 'history' }] });
+  assert.deepEqual([history.state, history.needs[0].id], ['details', '$history']);
+  // A field whose question could not be read is not asked as “Required”.
+  assert.equal(Extension.record(person(), job(), { state: 'missing', needs: [need('')] }).state, 'opened');
+});
+
+test('Autopilot never sends past jobs that nobody has checked, whatever the version of the extension', async () => {
+  const work = [{ title: 'Analyst', company: 'Example Bank', location: '', from: '2021-03', to: '', current: true, points: [] }];
+  const people = { mock: person({ jobs: [job(), job({ id: 'beside', attempt: 'b', state: 'opened', guided: true })], profile: { history: { work, schools: [] } } }) };
+  const { Extension, ask } = site(people);
+  const history = async (version, id = 'job', attempt = 'a') => (await ask({ what: 'history', version, run: { person: 'mock', job: id, attempt } })).history;
+  // From 2.1 the extension asks for the check first. Before that it could not, so it gets nothing.
+  assert.deepEqual([(await history('2.1.0')).checked, (await history('2.1.0')).work.length], [false, 1]);
+  assert.equal((await history('2.0.1')).work.length, 0);
+  assert.equal((await history('2.0.1', 'beside', 'b')).work.length, 1);
+  people.mock.profile.history.at = 1;
+  assert.equal((await history('2.0.1')).work.length, 1);
+  assert.deepEqual([['2.0.1', '2.1.0'], ['2.1.0', '2.1.0'], ['2.10.0', '2.9.0'], ['1.9.9', '2.0.0']].map(([a, b]) => Extension.older(a, b)), [true, false, false, true]);
 });
 
 test('answers given for one application come first and only fill the matching question', () => {

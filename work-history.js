@@ -9,7 +9,7 @@ const WorkHistory = (() => {
   function clean(raw) {
     const history = raw && typeof raw === 'object' ? raw : {};
     return {
-      ...(Number.isFinite(history.at) && history.at > 0 ? {at:history.at} : {}),
+      ...(Number.isFinite(history.at) && history.at > 0 ? {at:history.at} : /^[\w-]{8,60}$/.test(history.read || '') ? {read:history.read} : {}),
       summary:typeof history.summary === 'string' ? history.summary.split('\n').map(text => line(text,900)).filter(Boolean).slice(0,14).join('\n') : '',
       work:list(history.work,30,job => {
         const item = {title:line(job?.title,160),company:line(job?.company,160),location:line(job?.location,120),from:date(job?.from),to:job?.current ? '' : date(job?.to),current:job?.current === true,points:points(job?.points)};
@@ -93,16 +93,38 @@ const WorkHistory = (() => {
     [/\bcertificat/i,['College Certificate','Certificate','Other']]
   ];
   const levels = degree => LEVELS.find(([test]) => test.test(line(degree,160)))?.[1] || [];
-  /** Jobs and schools for a form that asks for them one by one, newest first. */
+  /** Jobs and schools for a form that asks for them one by one, newest first. checked: the applicant has
+      looked at them. Beside the applicant they are used before that too, because every field is on the screen. */
   function entries(person) {
     const history = person?.profile?.history;
-    if (!history?.at) return {work:[],schools:[]};
+    if (!history) return {work:[],schools:[],checked:true};
     const today = new Date().toISOString().slice(0,7);
-    return {work:ResumeTailor.newest(history.work).slice(0,8).filter(job => job.title || job.company).map(({title,company,location,from,to,current,points:own}) => ({title,company,location,from,to,current,text:own.map(text => `• ${text}`).join('\n').slice(0,3000)})),
+    return {checked:!!history.at || !history.work?.length && !history.schools?.length,work:ResumeTailor.newest(history.work).slice(0,8).filter(job => job.title || job.company).map(({title,company,location,from,to,current,points:own}) => ({title,company,location,from,to,current,text:own.map(text => `• ${text}`).join('\n').slice(0,3000)})),
       schools:ResumeTailor.newest(history.schools).slice(0,4).map(({school,degree,field,location,from,to}) => ({school,degree,field,location,from,to,levels:levels(degree),current:!!from && (!to || to > today)}))};
+  }
+  /** The résumé whose jobs are not in the profile yet, or null. */
+  function unread(person) {
+    const {history} = person.profile, file = person.resumes.find(item => item.isDefault) || person.resumes[0];
+    return file && !history?.at && history?.read !== file.id ? file : null;
+  }
+  /** Reads past jobs and schools out of the résumé, so forms can be filled in before anyone has checked them.
+      Autopilot and tailored résumés still wait for that. */
+  async function readJobs(person) {
+    const file = unread(person);
+    if (!file || typeof ProfileReader === 'undefined') return;
+    const blob = await Desk.file(person.id,file.id);
+    const read = blob && await ProfileReader.suggest(blob).catch(() => null);
+    await Desk.change(person.id,saved => unread(saved)?.id === file.id && note(saved,file.id,read?.history));
+  }
+  /** Keeps what a résumé says until the applicant has checked it. Something they checked is never replaced. */
+  function note(person, id, found) {
+    if (person.profile.history?.at) return false;
+    person.profile.history = {...clean({...found,at:0}),read:id};
+    return true;
   }
   /** Résumés saved before their text was kept are read once, so keywords can be compared. */
   async function readSaved(person) {
+    await readJobs(person);
     for (const {id,text} of person.resumes) {
       if (text !== undefined) continue;
       const file = await Desk.file(person.id,id);
@@ -115,7 +137,7 @@ const WorkHistory = (() => {
       });
     }
   }
-  return {clean,merge,sum,pending,entries,levels,alike,readSaved};
+  return {clean,merge,sum,pending,entries,levels,alike,unread,note,readJobs,readSaved};
 })();
 
 if (typeof VIEWS !== 'undefined') (() => {
@@ -172,7 +194,7 @@ if (typeof VIEWS !== 'undefined') (() => {
   VIEWS.history = async v => {
     v.className = 'page narrow';
     const person = S.user;
-    const owner = person.id, revision = person.settingsRevision;
+    const owner = person.id;
     const saved = person.profile.history;
     const source = person.resumes.find(file => file.id === S.historyFrom) || (!saved?.at ? person.resumes.find(file => file.isDefault) || person.resumes[0] : null);
     S.historyFrom = null;
@@ -209,7 +231,9 @@ if (typeof VIEWS !== 'undefined') (() => {
         <div class="row save-actions sticky-save"><button class="btn primary" id="saveHistory">${checked ? 'Save work history' : 'Looks right, save'}</button>${person.resumes.length && checked ? button('rereadResume','Read my résumé again') : tabButton('home','Later','ghost')}</div>
       </form>`;
     const form = $('#historyForm',v);
+    Unsaved.watch(form);
     form.onclick = event => {
+      if (event.target.closest('[data-add],[data-drop]')) Unsaved.mark(form);
       const add = event.target.closest('[data-add]');
       if (add) {
         const box = $('.h-items',add.closest('[data-list]'));
@@ -231,6 +255,7 @@ if (typeof VIEWS !== 'undefined') (() => {
         const words = csvWords($('[data-h-top="skills"]',form).value).slice(0,60);
         send.disabled = true;
         await editSettings(current => {
+          if (current.profile.history?.at !== saved?.at) throw new Error('Your work history was changed in another tab. Reopen this page first.');
           const before = ResumeTailor.newest(current.profile.history?.work || [])[0], top = ResumeTailor.newest(next.work)[0];
           const follow = key => !current.profile[key === 'title' ? 'currentTitle' : 'currentCompany'] || before && current.profile[key === 'title' ? 'currentTitle' : 'currentCompany'] === before[key];
           if (top?.title && follow('title')) current.profile.currentTitle = top.title;
@@ -238,7 +263,8 @@ if (typeof VIEWS !== 'undefined') (() => {
           if (current.profile.yearsExperience == null) current.profile.yearsExperience = ProfileReader.yearsWorked(next.work);
           current.profile.history = next;
           current.profile.skills = words;
-        },false,revision);
+        });
+        Unsaved.clear();
         toast(checked ? 'Work history saved.' : 'Saved. Each job you apply to now gets its own résumé.');
         if (owner === S.userId) visit(checked ? 'profile' : 'matches');
       } catch (error) {

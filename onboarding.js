@@ -141,6 +141,7 @@ const Onboarding = (() => {
             for (const key of parts.slice(0,-1)) part = part[key] ??= {};
             part[parts.at(-1)] = value;
           }
+          WorkHistory.note(person,item.id,found.history);
           storage.put(item.id,upload);
         },true);
         file = read = null;

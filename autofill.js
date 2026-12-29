@@ -1,11 +1,9 @@
 // Setup page for the AutoApply button: a bookmark that fills employer forms.
 const Autofill = (() => {
   const address = () => new URL('./bridge.html',location.href).href;
-  // The whole engine travels inside the bookmark, so employer pages load nothing from here.
-  function code() {
-    const source = AutoApplyEngine.toString().replace(/^\s*\/\/.*$/gm,'').replace(/^\s+/gm,'').replace(/\n+/g,'\n');
-    return `javascript:${encodeURIComponent(`void (${source})(${JSON.stringify(address())})`)}`;
-  }
+  // The whole form engine travels inside the bookmark, so employer pages load nothing from here.
+  // Safari and Firefox do nothing with one of more than 65,536 characters.
+  const code = () => `javascript:${encodeURI(`void (${AutoApplyButton})(${JSON.stringify(address())})`).replace(/#/g,'%23').replace(/'/g,'%27')}`;
   const ready = () => store.get(Desk.pref('autofill')) === 'ready';
   const tip = () => ready()
     ? `<p class="autofill-tip">${ICON.check}<span>On the form, press <b>AutoApply</b> in your bookmarks. ${S.user.autoSubmit ? 'It fills everything in and submits.' : 'It fills everything in.'}</span></p>`
@@ -18,10 +16,10 @@ VIEWS.autofill = v => {
   v.innerHTML = `<div class="page-head"><h1>Autofill button</h1>${Autofill.ready() ? '<span class="chip submitted">Working in this browser</span>' : ''}</div>
     <p class="sub">For employers that only accept applications on their own page. One press on this bookmark fills in the form and attaches your résumé and cover letter. It can submit too. Nothing to install and no server.</p>
     <div class="stack"><section class="card setup-card"><div class="setup-step">1 · Add it once</div>
-      <div id="dragSteps"><h2>Drag this button to your bookmarks bar</h2>
+      <div id="dragSteps" ${phone ? 'hidden' : ''}><h2>Drag this button to your bookmarks bar</h2>
         <p class="muted">Bookmarks bar hidden? Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>, or <kbd>⌘</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> on a Mac.</p>
         <a class="btn primary mark" id="autofillMark" title="Drag me to your bookmarks bar">AutoApply</a></div>
-      <details id="copySteps" ${phone ? 'open' : ''}><summary>On a phone, or can’t drag?</summary>
+      <details id="copySteps" ${phone ? 'open' : ''}><summary>${phone ? 'Put it into your bookmarks' : 'On a phone, or can’t drag?'}</summary>
         <ol><li>Copy the button code.</li><li>Bookmark any page and name it <b>AutoApply</b>.</li><li>Edit that bookmark and replace its address with the code.</li></ol>
         <button type="button" class="btn" id="copyMark">Copy button code</button>
         <p class="muted">On iPhone, open the form and choose AutoApply from Bookmarks. In Chrome on Android, open the form, type “AutoApply” in the address bar and tap the bookmark.</p></details>
@@ -69,7 +67,7 @@ async function settleAsked(id, answer) {
     const item = (person.asked || []).find(entry=>entry.id === id);
     if (!item) return;
     person.asked = person.asked.filter(entry=>entry.id !== id);
-    if (answer) person.answers.push({question:item.question,answer});
+    if (answer) AnswerBook.put(person,{question:item.question,answer,own:FormAnswers.intimate(item.question)});
     else person.askedSkip = [...(person.askedSkip || []),FormAnswers.key(item.question)].slice(-200);
   });
   const box = $('#askedList');

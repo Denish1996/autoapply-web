@@ -235,7 +235,7 @@ const ApplicationKit = (() => {
       clearTimeout(idle);
       if (signal.aborted) return end('');
       try {
-        reader ||= new Worker('./career-index-v1.js?v=11');
+        reader ||= new Worker('./career-index-v1.js?v=12');
         signal.addEventListener('abort',stop,{once:true});
         reader.onmessage = event => end(event.data.description);
         reader.onerror = stop;

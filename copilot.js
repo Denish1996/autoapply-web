@@ -53,7 +53,7 @@ const Copilot = (() => {
     const rows = [['Name',data.name],['Email',data.email],['Phone',data.phone],['Location',data.location],['LinkedIn',data.linkedin_url],['Website',data.website_url || data.github_url],['Current role',[data.title,data.company].filter(Boolean).join(' at ')],['School',[data.degree,data.school].filter(Boolean).join(', ')]];
     return {person:{name:data.name || data.email,initials:`${data.first_name[0] || ''}${data.last_name[0] || ''}`.toUpperCase() || 'Me'},
       job:{title:job?.title || page.title,company:job?.company || page.company,location:job?.location || page.location,state:job?.state || '',busy:!!job && ['queued','preparing','approved','sending'].includes(job.state),
-        applied:job?.state === 'submitted' ? job.submittedAt : 0,saved:!!job,posted:job?.postedAt ? new Date(job.postedAt).getTime() : 0,letter:!!job},
+        applied:job?.state === 'submitted' ? job.submittedAt : 0,opened:job?.state === 'opened' && Date.now() - (job.openedAt || 0) < 30 * 60000,saved:!!job,posted:job?.postedAt ? new Date(job.postedAt).getTime() : 0,letter:!!job},
       fit,resume:sheet(person,job),files:person.resumes.map(({id,name}) => ({id,name,on:job?.resumeId ? job.resumeId === id : false})),tailors:ResumeTailor.on(person),password:await Vault.has().catch(() => false),
       copy:[...rows,...past].filter(([,value]) => value).map(([label,value]) => ({label,value})),settings:{keep:person.learn !== false}};
   }
@@ -72,33 +72,15 @@ const Copilot = (() => {
       kept = item || next;
       if (!item) saved.jobs.push(Object.assign(next,{note:'Added from the employer’s page.'}));
       if (!kept.description && words.length > 300) kept.description = words;
+      if (/^(?:workday|careers?|jobs?|apply|job posting)$/i.test(kept.title) && page.title) kept.title = page.title;
       const over = ['submitted','closed'].includes(kept.state);
       Object.assign(kept,{attempt,guided:true,formOrigin:origin || kept.formOrigin,openedAt:Date.now(),updated:Date.now(),parked:null,approval:null,spec:null,
         ...(over ? {} : {state:'opened',note:'You are filling in this one with the side panel.'})});
     });
     return {run:{person:person.id,job:kept.id,attempt,title:kept.title,company:kept.company,email:ApplicationKit.fields(person).email}};
   }
-  /** Answers the applicant typed on the form, kept for the next one. Never anything personal or secret. */
-  async function learn({run,items}) {
-    const good = (Array.isArray(items) ? items : []).slice(0,40).map(item => ({label:FormAnswers.tidy(text(item?.label,400)).slice(0,280),kind:text(item?.kind,12),value:typeof item?.value === 'string' ? item.value.trim() : ''}))
-      .filter(item => item.value && item.value.length <= 2200 && FormAnswers.reusable(item));
-    let count = 0;
-    if (good.length) await Desk.change(run.person,person => {
-      if (person.learn === false) return false;
-      for (const {label,value} of good) {
-        const key = FormAnswers.key(label), known = person.answers.find(entry => FormAnswers.key(entry.question) === key);
-        if (known?.answer === value) continue;
-        if (known) known.answer = value;
-        else person.answers.push({question:label,answer:value});
-        person.asked = (person.asked || []).filter(entry => FormAnswers.key(entry.question) !== key);
-        count++;
-      }
-      if (!count) return false;
-      person.answers = person.answers.slice(-300);
-      DeviceQueue.invalidate(person);
-    });
-    return {count};
-  }
+  /** Answers the applicant typed on the form, as extensions before 2.1 send them. */
+  const learn = ({run,items}) => AnswerBook.keep(run.person,run.job,{items:(Array.isArray(items) ? items : []).slice(0,40).map(item => ({q:item?.label,a:item?.value,kind:item?.kind,by:'you'}))});
   /** One press on a missing keyword: the applicant has it. */
   async function have(message) {
     const {person} = await find(message);

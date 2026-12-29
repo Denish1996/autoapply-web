@@ -25,9 +25,11 @@ function inputFor([key, label, type = "text", help], profile = S.user.profile) {
   if (type === "list") return `<label class="f wide"><span>${esc(label)}</span><input maxlength="3000" autocomplete="${autocomplete[key] || 'off'}" data-key="${key}" data-type="list" value="${esc((val ?? []).join(", "))}">${h}</label>`;
   return `<label class="f"><span>${esc(label)}</span><input maxlength="600" autocomplete="${autocomplete[key] || 'off'}" data-key="${key}" data-type="${type === "num" ? "num" : "str"}" type="${type === "num" ? "number" : type === "email" ? "email" : type === "tel" ? "tel" : "text"}" value="${esc(val ?? "")}">${h}</label>`;
 }
-function collect(root, base) {
+/** The profile with what these fields say. edited: only the ones that were changed. The rest may be newer than the page. */
+function collect(root, base, {edited = false} = {}) {
   const out = structuredClone(base);
   root.querySelectorAll("[data-key]").forEach((el) => {
+    if (edited && el.value === el.defaultValue) return;
     const path = el.dataset.key.split(".");
     let o = out; for (const p of path.slice(0, -1)) o = o[p] ??= {};
     const t = el.dataset.type; const last = path.at(-1);
@@ -38,12 +40,6 @@ function collect(root, base) {
 
 const profileKeys = PROFILE_SECTIONS.flatMap(([, ,fields])=>fields);
 const csvWords = value => [...new Set(value.split(',').map(s=>s.trim()).filter(Boolean))];
-function answerRow({question='',answer=''} = {}) {
-  return `<div class="saved-answer">
-    <label class="f"><span>Question</span><input maxlength="280" data-question value="${esc(question)}" placeholder="For example: Preferred work location"></label>
-    <label class="f"><span>Answer</span><textarea data-answer maxlength="2200" rows="1">${esc(answer)}</textarea></label>
-    <button type="button" class="icon-btn" data-remove-answer aria-label="Remove this answer" title="Remove">${ICON.trash}</button></div>`;
-}
 async function editSettings(callback, blobs=false, revision=S.user.settingsRevision) {
   const owner = S.userId;
   const updated = await Desk.change(owner,(person,storage)=>{
@@ -103,7 +99,7 @@ const ProfilePage = (() => {
     const link = (id, icon, name, text) => `<button type="button" class="pf-link ${tab === id ? 'on' : ''}" data-tab="${id}" ${tab === id ? 'aria-current="page"' : ''}>${icon}<span>${name}<small>${text}</small></span>${ICON.right}</button>`;
     return `<section class="card pf-id"><div class="face" aria-hidden="true">${esc(initials(profile))}</div><h2>${esc(fullName(person))}</h2><p class="muted">${esc(role || 'Add your current role')}</p>
         <div class="status"><small class="muted" style="display:block;margin-bottom:5px">Job search status</small><select id="searchStatus" aria-label="Job search status">${STATUSES.map(([id,name]) => `<option value="${id}" ${(person.status || 'active') === id ? 'selected' : ''}>${name}</option>`).join('')}</select></div>
-        <div class="pf-links"><h3>My career hub</h3>${link('profile',ICON.pencil,'Profile','Experience, education, skills')}${link('personal',ICON.id,'Personal info','Contact details and form answers')}${link('preferences',ICON.jobs,'Job preferences','Refine your job search')}</div></section>
+        <div class="pf-links"><h3>My career hub</h3>${link('profile',ICON.pencil,'Profile','Experience, education, skills')}${link('personal',ICON.id,'Personal info','Contact details and screening')}${link('preferences',ICON.jobs,'Job preferences','Refine your job search')}${link('answers',ICON.clipboard,'Saved answers','What employers asked you')}</div></section>
       ${Plans.card()}
       <section class="card"><h2>My profile strength</h2><p class="muted">${percent === 100 ? 'Everything is there.' : percent >= 70 ? 'Nearly there. The rest saves you questions later.' : 'The more is filled in, the fewer questions you get.'}</p>
         <div class="strength"><span class="meter" role="img" aria-label="${percent}%"><i style="width:${percent}%"></i></span>${percent}%<button type="button" class="icon-btn line" id="strengthFold" aria-expanded="${open}" aria-label="Show the list">${open ? ICON.up : ICON.down}</button></div>
@@ -112,7 +108,7 @@ const ProfilePage = (() => {
   /** Draws a profile page. main returns the right side and runs again after every change. */
   function show(view, tab, main, {still = false} = {}) {
     view.className = '';
-    view.innerHTML = `<div class="profile"><aside class="pf-side" id="pfSide"></aside><div class="pf-main" id="pfMain"></div></div>`;
+    view.innerHTML = `<div class="profile ${tab === 'profile' ? '' : 'pf-page'}"><button type="button" class="btn sm ghost pf-back" data-tab="profile">${ICON.left} Profile</button><aside class="pf-side" id="pfSide"></aside><div class="pf-main" id="pfMain"></div></div>`;
     const draw = () => {
       if (!view.isConnected || S.tab !== tab) return;
       if (!$('#pfSide').contains(document.activeElement?.closest('select'))) paintMarkup($('#pfSide'),side(tab));
@@ -158,7 +154,7 @@ VIEWS.profile = view => {
 };
 
 VIEWS.personal = view => {
-  const person = S.user, owner = person.id, revision = person.settingsRevision;
+  const person = S.user, owner = person.id;
   const loginEmail = S.account?.email || '';
   const screen = ApplicantSetup.savedScreening(person.profile);
   const country = screen.countryCode || JobCountries.resolve(person.profile.location?.country || '') || '';
@@ -173,7 +169,7 @@ VIEWS.personal = view => {
             <label class="check"><input type="checkbox" name="eeo" ${screen.eeo ? 'checked' : ''}><span>Answer voluntary diversity questions with “Prefer not to say”<small>Gender, ethnicity, veteran and disability questions.</small></span></label></div>`)}
       ${card('Employer accounts','Some employers need an account. AutoApply fills their sign-up page with your application email and this password.',`<label class="f" style="margin-top:14px;max-width:360px"><span>Password for employer accounts</span><input type="password" name="employerPassword" maxlength="72" autocomplete="new-password" placeholder="Not saved"><small>Leave blank to keep it unchanged.</small></label>
           <p class="fine" style="margin-top:10px">Encrypted in this browser only and never in backups. Many employers want 8 or more characters with upper and lower case, a number and a symbol.</p><button type="button" class="link" id="dropVault" hidden>Remove saved password</button>`)}
-      <section class="card"><div class="row"><h2>Saved answers</h2><span class="spacer"></span><button class="btn sm" id="addAnswer" type="button">${ICON.plus} Add</button></div><p class="muted">Reused whenever an employer asks the same question. Answers you give while applying are added here.</p><div id="answerList">${person.answers.map(answerRow).join('')}</div></section>
+      <section class="card row">${ICON.clipboard}<span style="flex:1"><b>Saved answers</b><br><small class="muted">${person.answers.length ? `${plural(person.answers.length,'question')} that employers asked, with your answers.` : 'Answers you give on forms are kept here.'}</small></span>${tabButton('answers','Open')}</section>
       <div class="row save-actions sticky-save"><button class="btn primary" id="savePersonal">Save personal info</button><span class="fine">Never add verification codes or government ID numbers.</span></div></form>`,{still:true});
   const form = $('#personalForm',view), password = form.elements.employerPassword;
   const paintVault = async () => {
@@ -184,14 +180,13 @@ VIEWS.personal = view => {
   };
   paintVault();
   form.onclick = event => {
-    if (event.target.closest('#useAccountEmail')) $('[data-key="email"]',form).value = loginEmail;
-    if (event.target.closest('#dropVault')) Vault.clear().then(() => toast('Password removed from this browser.')).then(paintVault).catch(fail);
-    if (event.target.closest('#addAnswer')) {
-      $('#answerList',form).insertAdjacentHTML('beforeend',answerRow());
-      $('#answerList',form).lastElementChild.querySelector('input').focus();
+    if (event.target.closest('#useAccountEmail')) {
+      $('[data-key="email"]',form).value = loginEmail;
+      Unsaved.mark(form);
     }
-    event.target.closest('[data-remove-answer]')?.closest('.saved-answer').remove();
+    if (event.target.closest('#dropVault')) Vault.clear().then(() => toast('Password removed from this browser.')).then(paintVault).catch(fail);
   };
+  Unsaved.watch(form);
   form.onsubmit = async event => {
     event.preventDefault();
     if (owner !== S.userId) return;
@@ -201,19 +196,17 @@ VIEWS.personal = view => {
       toast('Choose the country for your work permit answers.',true);
       return form.elements.countryCode.focus();
     }
-    const answers = Array.from(form.querySelectorAll('.saved-answer'),row=>({question:$('[data-question]',row).value.trim(),answer:$('[data-answer]',row).value.trim()})).filter(entry=>entry.question || entry.answer);
-    if (answers.some(a=>!a.question || !a.answer || ApplicationKit.sensitive.test(a.question))) return toast('Use complete answers and leave out passwords, codes and identity numbers.',true);
     const send = $('#savePersonal',form);
     send.disabled = true;
     try {
       await editSettings(current => {
-        current.profile = collect(form,current.profile);
+        current.profile = collect(form,current.profile,{edited:true});
         current.profile.screening = ApplicantSetup.savedScreening({screening:{...Object.fromEntries(['authorized','sponsorship','relocation','onsite','over18','pastEmployers'].map(key => [key,values.get(key)])),
           countryCode,consent:values.has('consent') ? 'agree' : '',eeo:values.has('eeo') ? 'decline' : ''}});
-        current.answers = answers;
         current.setupDone = true;
-      },false,revision);
+      });
       if (password.value) await Vault.save(password.value);
+      Unsaved.clear();
       toast('Saved on this device.');
       if (view.isConnected && S.tab === 'personal') render();
     } catch (error) {
@@ -243,72 +236,75 @@ const Wants = (() => {
     });
   }
   const chosenIn = (root, name) => [...root.querySelectorAll(`[data-picks="${name}"] [aria-pressed=true]`)].map(item => item.dataset.pickId);
-  function edit(title, body, done, limits) {
-    const box = dialog(`<h2 id="modalTitle">${title}</h2><form class="stack" style="margin-top:16px">${body}<div class="row foot"><button type="button" class="btn ghost" data-close-modal>Cancel</button><button class="btn primary">Save</button></div></form>`,{cls:'wide'});
-    wirePicks(box,limits);
-    $('form',box).onsubmit = async event => {
-      event.preventDefault();
-      try {
-        await save((search,person) => done(search,person,box));
-        box.shut();
-        toast('Saved.');
-      } catch (error) { fail(error); }
-    };
-    return box;
-  }
-  const label = text => `<span class="label" style="color:var(--soft);font-size:14px">${text}</span>`;
-  const editors = {
-    values:() => edit('What do you value in a new role?',`<p class="muted">Select up to 3</p>${picks('values',JobFacts.VALUES,S.user.values || [])}`,(search,person,box) => { person.values = chosenIn(box,'values'); },{values:3}),
-    roles:() => {
-      const {search} = S.user;
-      edit('What kinds of roles are you interested in?',`<label class="f" style="margin:0"><span>Job titles</span><input id="wantRoles" maxlength="300" autofocus placeholder="Business Analyst, Project Coordinator" value="${esc(search.keywords.join(', '))}"><small>Separate titles with commas. Empty means the titles in your profile and résumé.</small></label>
-        <div>${label('Or whole fields. Used when no title is given.')}<div style="height:9px"></div>${picks('categories',JobFacts.CATEGORIES,search.categories || [])}</div>`,(wants,person,box) => {
-        wants.keywords = csvWords($('#wantRoles',box).value).slice(0,12);
-        wants.categories = chosenIn(box,'categories').slice(0,8);
-      });
-    },
-    types:() => {
-      const {search} = S.user;
-      edit('What type of roles are you looking for?',`<div>${label('Employment type')}<div style="height:8px"></div>${picks('types',EMP,search.types || [])}</div><div>${label('Level, up to 2')}<div style="height:8px"></div>${picks('levels',JobFacts.LEVELS,search.levels || [])}</div><div>${label('Work arrangement')}<div style="height:8px"></div>${picks('workplace',STYLES,search.workplace || [])}</div>`,
-        (wants,person,box) => { Object.assign(wants,{types:chosenIn(box,'types'),levels:chosenIn(box,'levels'),workplace:chosenIn(box,'workplace')}); },{levels:2});
-    },
-    pay:() => {
-      const {search} = S.user;
-      edit('What should it pay?',`<div class="row" style="flex-wrap:nowrap"><label class="f" style="margin:0;flex:1"><span>At least</span><input type="number" min="0" id="wantPay" inputmode="numeric" placeholder="Any" value="${search.minPay || ''}"></label><label class="f" style="margin:0"><span>Per</span><select id="wantPer"><option value="YEAR">year</option><option value="HOUR" ${search.payPer === 'HOUR' ? 'selected' : ''}>hour</option></select></label></div>
-        <p class="muted">In the currency of the posting. With an amount set, Matches shows only jobs that state their pay.</p>`,(wants,person,box) => { Object.assign(wants,{minPay:Math.max(0,$('#wantPay',box).valueAsNumber || 0),payPer:$('#wantPer',box).value}); });
-    },
-    skip:() => {
-      const {search} = S.user;
-      edit('What should be left out?',`<label class="f" style="margin:0"><span>Words in the title, company or place</span><input id="skipTerms" maxlength="600" placeholder="senior, commission" value="${esc(search.titleExclude.join(', '))}"></label><label class="f" style="margin:0"><span>Employers</span><textarea id="skipEmployers" rows="3" maxlength="6000">${esc(search.skipCompanies.join(', '))}</textarea></label><p class="muted">Separate them with commas.</p>`,
-        (wants,person,box) => { Object.assign(wants,{titleExclude:csvWords($('#skipTerms',box).value).slice(0,60),skipCompanies:csvWords($('#skipEmployers',box).value).slice(0,200)}); });
-    },
-    fit:() => {
-      const {search} = S.user;
-      edit('How close should a title be?',`<label class="f" style="margin:0"><span>Smallest title match (%)</span><input id="titleFit" type="number" min="1" max="100" required value="${search.minScore}"></label><p class="muted">Autopilot applies by itself only from this match up, and never below 65%.</p>`,(wants,person,box) => { wants.minScore = $('#titleFit',box).valueAsNumber; });
-    }
-  };
-  return {editors,picks,wirePicks,chosenIn,save};
+  return {picks,wirePicks,chosenIn,save};
 })();
 VIEWS.preferences = view => {
-  const {card} = ProfilePage;
-  const chips = list => list.length ? `<div class="chips" style="margin-top:10px">${list.map(text => `<span class="chip">${esc(text)}</span>`).join('')}</div>` : '<p class="muted" style="margin-top:8px">Not set.</p>';
-  ProfilePage.show(view,'preferences',() => {
-    const person = S.user, search = person.search;
-    const block = (label, list) => `<span class="label">${label}</span>${list.length ? `<div class="chips">${list.map(text => `<span class="chip">${esc(text)}</span>`).join('')}</div>` : '<span class="muted">Any</span>'}`;
-    return `${card('What do you value in a new role?',chips((person.values || []).map(JobFacts.valueName)),{edit:'values',hint:'Up to 3. Postings that mention them come first.'})}
-      ${card('What kinds of roles are you interested in?',`${block('Job titles',search.keywords.length ? search.keywords : ownRoles(person))}${search.keywords.length || !ownRoles(person).length ? '' : '<p class="fine" style="margin-top:6px">From your profile and résumé.</p>'}${(search.categories || []).length ? block('Fields',search.categories.map(JobFacts.categoryName)) : ''}`,{edit:'roles'})}
-      ${card('Where would you like to work?',chips(startPlaces(person).map(Places.long)),{edit:'places'})}
-      ${card('What type of roles are you looking for?',`${block('Employment type',(search.types || []).map(typeName))}${block('Level',(search.levels || []).map(JobFacts.levelName))}${block('Work arrangement',(search.workplace || []).map(styleName))}`,{edit:'types'})}
-      ${card('What should it pay?',`<p style="margin-top:8px">${search.minPay ? `<b>At least ${search.minPay.toLocaleString('en')}</b> per ${search.payPer === 'HOUR' ? 'hour' : 'year'}` : '<span class="muted">Any</span>'}</p>`,{edit:'pay'})}
-      ${card('What should be left out?',`${block('Words',search.titleExclude)}${block('Employers',search.skipCompanies)}${person.hidden.length ? `<p style="margin-top:14px">${button('restore',`Bring back ${plural(person.hidden.length,'hidden job')}`)}</p>` : ''}`,{edit:'skip'})}
-      ${card('How close should a title be?',`<p style="margin-top:8px"><b>${search.minScore}%</b> <span class="muted">or more for top matches and Autopilot</span></p>`,{edit:'fit'})}`;
+  const person = S.user, owner = person.id, {search} = person;
+  let places = startPlaces(person);
+  const {picks,chosenIn} = Wants;
+  const card = (title, body, hint = '') => `<section class="card pf-card"><h2>${title}</h2>${hint ? `<p class="muted">${hint}</p>` : ''}<div class="wants">${body}</div></section>`;
+  const group = (label, body) => `<div class="want"><span class="label">${label}</span>${body}</div>`;
+  const placeChips = () => places.length ? places.map(place => `<span class="chip place">${ICON.pin}${esc(Places.long(place))}<button type="button" data-drop-place="${esc(place)}" aria-label="Remove ${esc(Places.long(place))}">×</button></span>`).join('') : '<span class="muted">Anywhere</span>';
+  const ownTitles = ownRoles(person).slice(0,4).join(', ');
+  ProfilePage.show(view,'preferences',() => `<form id="wantsForm" class="stack" novalidate>
+      ${card('What do you value in a new role?',picks('values',JobFacts.VALUES,person.values || []),'Up to 3. Postings that mention them come first.')}
+      ${card('What kinds of roles are you interested in?',`<label class="f"><span>Job titles</span><input name="roles" maxlength="300" placeholder="${esc(ownTitles || 'Business Analyst, Project Coordinator')}" value="${esc(search.keywords.join(', '))}"><small>Separate titles with commas.${ownTitles ? ' Empty means the titles in your profile and résumé.' : ''}</small></label>${group('Or whole fields. Used when no title is given.',picks('categories',JobFacts.CATEGORIES,search.categories || []))}`)}
+      ${card('Where would you like to work?',`<div class="chips" id="wantPlaces">${placeChips()}</div><button type="button" class="btn sm" id="addPlace" aria-haspopup="dialog">${ICON.plus} Add or change places</button>`)}
+      ${card('What type of roles are you looking for?',group('Employment type',picks('types',EMP,search.types || [])) + group('Level, up to 2',picks('levels',JobFacts.LEVELS,search.levels || [])) + group('Work arrangement',picks('workplace',STYLES,search.workplace || [])))}
+      ${card('What should it pay?',`<div class="row pay"><label class="f"><span>At least</span><input type="number" min="0" name="pay" inputmode="numeric" placeholder="Any" value="${search.minPay || ''}"></label><label class="f"><span>Per</span><select name="per"><option value="YEAR">year</option><option value="HOUR" ${search.payPer === 'HOUR' ? 'selected' : ''}>hour</option></select></label></div>`,'In the currency of the posting. With an amount set, Matches shows only jobs that state their pay.')}
+      ${card('What should be left out?',`<label class="f"><span>Words in the title, company or place</span><input name="terms" maxlength="600" placeholder="senior, commission" value="${esc(search.titleExclude.join(', '))}"></label><label class="f"><span>Employers</span><textarea name="employers" rows="2" maxlength="6000">${esc(search.skipCompanies.join(', '))}</textarea></label>${person.hidden.length ? `<p>${button('restore',`Bring back ${plural(person.hidden.length,'hidden job')}`)}</p>` : ''}`,'Separate them with commas.')}
+      ${card('How close should a title be?',`<label class="f short"><span>Smallest title match (%)</span><input name="fit" type="number" min="1" max="100" required value="${search.minScore}"></label>`,'Autopilot applies by itself only from this match up, and never below 65%.')}
+      <section class="card row">${ICON.clipboard}<span style="flex:1"><b>Answers for application forms</b><br><small class="muted">What AutoApply fills in when employers ask. ${person.answers.length ? `${plural(person.answers.length,'question')} saved.` : ''}</small></span>${tabButton('answers','Open')}</section>
+      <div class="row save-actions sticky-save"><button class="btn primary" id="saveWants">Save preferences</button><button type="button" class="btn ghost" id="undoWants" hidden>Undo changes</button><span class="fine" id="wantsState" role="status"></span></div></form>`,{still:true});
+  const form = $('#wantsForm',view), {elements} = form;
+  Wants.wirePicks(form,{values:3,levels:2});
+  const changed = on => {
+    $('#undoWants',form).hidden = !on;
+    $('#wantsState',form).textContent = on ? 'Not saved yet' : '';
+  };
+  Unsaved.watch(form,changed);
+  form.addEventListener('click',event => {
+    const drop = event.target.closest('[data-drop-place]')?.dataset.dropPlace;
+    if (event.target.closest('[data-pick-id]')) Unsaved.mark(form);
+    event.target.closest('[data-do="restore"]')?.parentElement.remove();
+    if (drop) {
+      places = places.filter(place => place !== drop);
+      $('#wantPlaces',form).innerHTML = placeChips();
+      Unsaved.mark(form);
+    }
+    if (event.target.closest('#undoWants')) {
+      Unsaved.clear();
+      render();
+    }
+    const add = event.target.closest('#addPlace');
+    if (add) PlacePicker.open(add,{places,home:Places.read(places[0] || '')?.code || '',changed:next => {
+      places = next;
+      $('#wantPlaces',form).innerHTML = placeChips();
+      Unsaved.mark(form);
+    }});
   });
-  view.addEventListener('click',event => {
-    const target = event.target.closest('[data-edit]');
-    if (!target) return;
-    if (target.dataset.edit !== 'places') return Wants.editors[target.dataset.edit]?.();
-    PlacePicker.open(target,{places:startPlaces(S.user),home:Places.read(startPlaces(S.user)[0] || '')?.code || '',changed:places => Wants.save(search => { search.places = places; }).catch(fail)});
-  });
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (owner !== S.userId) return;
+    const fit = elements.fit.valueAsNumber;
+    if (!(fit >= 1 && fit <= 100)) {
+      toast('The smallest title match is a number from 1 to 100.',true);
+      return elements.fit.focus();
+    }
+    const send = $('#saveWants',form);
+    send.disabled = true;
+    try {
+      await Wants.save((wants,current) => {
+        Object.assign(wants,{keywords:csvWords(elements.roles.value).slice(0,12),categories:chosenIn(form,'categories').slice(0,8),places,types:chosenIn(form,'types'),levels:chosenIn(form,'levels'),workplace:chosenIn(form,'workplace'),
+          minPay:Math.max(0,elements.pay.valueAsNumber || 0),payPer:elements.per.value,titleExclude:csvWords(elements.terms.value).slice(0,60),skipCompanies:csvWords(elements.employers.value).slice(0,200),minScore:Math.round(fit)});
+        current.values = chosenIn(form,'values');
+      });
+      Unsaved.clear();
+      $('#wantsState',form).textContent = 'Saved';
+      toast('Preferences saved.');
+    } catch (error) { fail(error); }
+    finally { send.disabled = false; }
+  };
 };
 actions.restore = async () => {
   await Desk.change(S.userId,p=>{ p.hidden = p.hidden.filter(id => p.jobs.some(job => JobSearch.identity(job) === id)); });

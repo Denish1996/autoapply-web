@@ -18,6 +18,12 @@ const Extension = (() => {
   const hostOf = value => {
     try { return new URL(value).hostname; } catch { return ''; }
   };
+  /** Is this version of the extension from before that one? */
+  function older(version, than) {
+    const [a,b] = [version,than].map(text => String(text || '').split('.').map(part => Number(part) || 0));
+    for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) < (b[i] || 0);
+    return false;
+  }
 
   // ---- which jobs it can handle ----
   function matches(origins, url) {
@@ -84,13 +90,13 @@ const Extension = (() => {
     }
   };
   const isResume = need => /\b(?:r[eé]sum[eé]|cv|curriculum vitae)\b/i.test(`${need.label} ${need.hint || ''}`);
-  const own = need => need.id === '$password' ? {id:need.id,label:'Password for employer accounts (at least 8 characters)',kind:'password',required:true} :
+  const own = need => need.kind === 'history' ? {id:'$history',label:'Check your work history',kind:'history',required:true} : need.id === '$password' ? {id:need.id,label:'Password for employer accounts (at least 8 characters)',kind:'password',required:true} :
     /^\$site:https:\/\/[^/]+$/.test(need.id || '') ? {id:need.id,label:`Use my employer password on ${hostOf(need.id.slice(6))}`,kind:'agree',required:true} : null;
   function missing(person, job, needs) {
     const byHand = note => ({state:'opened',note});
     const list = [];
     for (const need of needs || []) {
-      const label = FormAnswers.tidy(need.label).slice(0,360);
+      const label = FormAnswers.tidy(need.label).slice(0,600);
       const special = own(need);
       if (special) list.push(special);
       else if (need.kind === 'file') {
@@ -98,14 +104,15 @@ const Extension = (() => {
         if (person.resumes.length) return byHand('Your résumé could not be attached. Add it on the employer’s page.');
         list.push({id:'$resume',label:'Résumé (PDF or Word)',kind:'resume',required:true});
       } else if (!FormAnswers.key(label)) return byHand('One field on this form could not be read. Finish it on the employer’s page.');
-      else list.push({id:`q:${FormAnswers.key(label)}`,label,kind:kindOf(need),options:(need.options || []).map(String),max:need.max || 0,required:true,wrong:need.wrong === true});
+      else list.push({id:`q:${FormAnswers.key(label)}`,label,kind:kindOf(need),options:(need.options || []).map(String),max:need.max || 0,required:true,wrong:need.wrong === true,
+        ...(typeof need.about === 'string' && need.about.length > label.length ? {about:FormAnswers.tidy(need.about).slice(0,3000)} : {})});
     }
     const unique = list.filter((need,i) => list.findIndex(other => other.id === need.id) === i);
     if (!unique.length) return byHand('This form needs a look. Finish it on the employer’s page.');
     // Answered before and still open, so asking again would only go in circles.
     if (unique.every(need => !need.wrong && need.kind !== 'password' && job.replies?.[need.id])) return byHand(`Your answer would not go into this form: ${unique[0].label.slice(0,80)}. Finish it on the employer’s page.`);
-    const wrong = unique.find(need => need.wrong);
-    return {state:'details',needs:unique,sentAt:null,note:wrong ? `The form did not accept: ${wrong.label.slice(0,90)}` :
+    const wrong = unique.filter(need => need.wrong);
+    return {state:'details',needs:unique,sentAt:null,note:unique[0].id === '$history' ? 'This form asks for your past jobs. Check your work history once.' : wrong.length === unique.length ? wrong.length === 1 ? `The form did not accept: ${wrong[0].label.slice(0,90)}` : `The form did not accept ${wrong.length} answers.` :
       unique.length === 1 ? 'One answer is missing.' : `${unique.length} answers are missing.`};
   }
   /** Changes one saved job to match what happened on the employer's page. */
@@ -205,7 +212,17 @@ const Extension = (() => {
     switch (what) {
       case 'answers': return answers(person,job,message);
       // Asked for only by a form that takes past jobs or schools one by one.
-      case 'history': return {history:WorkHistory.entries(person)};
+      case 'history': {
+        // A résumé that was just added may not have been read yet.
+        if (WorkHistory.unread(person)) await WorkHistory.readJobs(person).catch(() => {});
+        const history = WorkHistory.entries(await Desk.get(run.person) || person);
+        // Before 2.1 the extension could not tell that nobody has looked at these yet, and Autopilot would have sent them.
+        return {history:history.checked || job.guided || !older(message.version,'2.1.0') ? history : {work:[],schools:[]}};
+      }
+      // One page of the form, as it was when it was left. It stays with this job.
+      case 'given':
+        await AnswerBook.keep(run.person,job.id,{items:message.items,learn:message.learn !== false,except:!job.guided});
+        return {ok:true};
       case 'gate': return edit(run,gate);
       case 'password': return password(person,job,message.origin,job.guided && message.agree === true);
       case 'account':
@@ -286,7 +303,7 @@ const Extension = (() => {
       changed();
     }
   }
-  return {listing,connected,info:() => info,refresh,covers,target,matches,record,gate,apply,wait,
+  return {listing,connected,info:() => info,older,refresh,covers,target,matches,record,gate,apply,wait,
     stop:job => job?.attempt ? control('stop',{attempt:job.attempt}) : Promise.resolve(),
     show:id => control('show',{job:id}),
     again:id => control('again',{job:id}),

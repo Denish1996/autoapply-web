@@ -1,4 +1,4 @@
-document.getElementById('preview').onclick = () => AutoApplyEngine(new URL('./bridge.html',location.href).href);
+document.getElementById('preview').onclick = () => AutoApplyButton(new URL('./bridge.html',location.href).href);
 document.getElementById('form').onsubmit = event => {
   event.preventDefault();
   const done = document.createElement('h1');

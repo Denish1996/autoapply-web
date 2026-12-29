@@ -36,6 +36,7 @@ async function paint() {
   $('version').textContent = `v${state.version}`;
   $('everywhere').checked = state.everywhere;
   $('gmail').checked = state.gmail;
+  $('alone').checked = state.alone;
   if (document.activeElement !== $('mode')) $('mode').value = state.panel;
   if (state.runs.length) $('runs').replaceChildren(...state.runs.map(runRow));
   else {
@@ -64,6 +65,7 @@ for (const [name,origins] of Object.entries(optional)) {
   };
 }
 $('mode').onchange = event => ask({type:'panel',value:event.target.value});
+$('alone').onchange = event => ask({type:'alone',on:event.target.checked});
 $('panel').onclick = async () => {
   const reply = await ask({type:'here'});
   if (reply?.ok) return window.close();

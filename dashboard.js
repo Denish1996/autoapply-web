@@ -120,6 +120,50 @@ function modal({ title, body, ok = "OK", cancel = "Cancel", icon = '', danger = 
   });
 }
 
+// ---- changes that nobody has saved yet ----
+/** Pages with a Save button tell here when something on them was changed. Leaving such a page asks first. */
+const Unsaved = (() => {
+  let form = null, tell = () => {};
+  function mark(changed) {
+    form = changed;
+    form.classList.add('changed');
+    tell(true);
+  }
+  function clear() {
+    form?.classList.remove('changed');
+    form = null;
+    tell(false);
+  }
+  const open = () => form?.isConnected ? form : null;
+  function watch(next, changed = () => {}) {
+    form = null;
+    tell = changed;
+    for (const name of ['input','change']) next.addEventListener(name,event => { if (event.target.type !== 'search') mark(next); });
+  }
+  /** Save, throw away or stay. Resolves to true when the page may be left. */
+  function ask() {
+    const pending = open();
+    if (!pending) return Promise.resolve(true);
+    return new Promise(done => {
+      let choice = '';
+      const box = dialog(`<h2 id="modalTitle">Save your changes?</h2><p class="muted" style="margin-top:8px">This page has changes that are not saved yet.</p><div class="row foot"><button type="button" class="btn primary" data-choice="save">Save</button><button type="button" class="btn ghost" data-choice="drop">Don’t save</button></div>`,{closed:async () => {
+        if (choice === 'drop') clear();
+        if (choice === 'save') {
+          pending.requestSubmit();
+          for (let tries = 0; open() && tries < 40; tries++) await new Promise(wait => setTimeout(wait,100));
+        }
+        done(!!choice && !open());
+      }});
+      box.onclick = event => {
+        choice = event.target.closest('[data-choice]')?.dataset.choice || '';
+        if (choice) box.shut();
+      };
+    });
+  }
+  window.addEventListener('beforeunload',event => { if (open()) event.preventDefault(); });
+  return {watch,mark,clear,open,ask};
+})();
+
 // ---- menus that open beside a button ----
 const Pop = (() => {
   let box = null, anchor = null, options = {};
@@ -295,7 +339,7 @@ function renderMenu() {
   const admin = isAdmin();
   $('#menuHead').innerHTML = `<b>${esc(fullName(S.user))}${admin ? ' <span class="chip accent">Admin</span>' : ''}</b><small>${esc(S.account?.email || '')}</small>`;
   const item = ([id,icon,name]) => `<button type="button" class="mi ${S.tab === id ? 'on' : ''}" data-tab="${id}">${icon}<span>${name}</span></button>`;
-  const own = [['profile',ICON.profile,'Profile'],['personal',ICON.id,'Personal info'],['preferences',ICON.preferences,'Job preferences'],['referrals',ICON.people,'Referrals'],
+  const own = [['profile',ICON.profile,'Profile'],['personal',ICON.id,'Personal info'],['preferences',ICON.preferences,'Job preferences'],['answers',ICON.clipboard,'Saved answers'],['referrals',ICON.people,'Referrals'],
     ...(extensionOffered() ? [['extension',ICON.plug,'Browser extension']] : []),['settings',ICON.settings,'Settings and data']];
   $('#menuNav').innerHTML = own.map(item).join('') + `<button type="button" class="mi" data-do="report">${ICON.flag}<span>Report a problem</span></button>` +
     (admin ? `<div class="pop-line"></div><div class="pop-head">Administrator</div>${item(['admin',ICON.shield,'Admin'])}
@@ -366,6 +410,7 @@ function render() {
 function visit(name, {push = true} = {}) {
   const tab = moved[name] || name;
   if (!S.account || !allowedTab(tab)) return;
+  if (Unsaved.open()) return void Unsaved.ask().then(go => { if (go) visit(name,{push}); });
   closeMenu();
   closeDrawer();
   const another = tab !== S.tab;
@@ -388,6 +433,10 @@ window.addEventListener('popstate',event => {
     return;
   }
   const tab = event.state?.tab || location.hash.slice(1);
+  if (Unsaved.open()) {
+    history.pushState({tab:S.tab},'',`#${S.tab}`);
+    return visit(tab);
+  }
   if (tab && allowedTab(moved[tab] || tab)) visit(tab,{push:false});
 });
 function showPerson(person) {
@@ -414,7 +463,17 @@ function showPerson(person) {
   if (fresh || !person.setupDone && Onboarding.unfinished() !== null) Onboarding.open();
   Report.flush(person).catch(() => {});
   People.load().then(() => { if (S.userId === person.id && People.total()) S.redraw?.(); }).catch(() => {});
-  if (person.resumes.some(file => file.text === undefined)) setTimeout(() => WorkHistory.readSaved(person).catch(() => {}),1500);
+  readResumes(person,1500);
+}
+/** Text, jobs and schools of a résumé are read in the background, once for each file. */
+let reading;
+function readResumes(person, wait = 400) {
+  if (!person.resumes.some(file => file.text === undefined) && !WorkHistory.unread(person)) return;
+  clearTimeout(reading);
+  reading = setTimeout(async () => {
+    const now = await Desk.get(person.id).catch(() => null);
+    if (now) WorkHistory.readSaved(now).catch(() => {});
+  },wait);
 }
 /** A job just applied to from the list may need one answer. Ask while the applicant is still there. */
 function offerQuestions(person) {
@@ -428,6 +487,7 @@ function updateState(person) {
   const previous = S.user;
   S.user = person;
   if (previous.settingsRevision !== person.settingsRevision) listPeople().catch(fail);
+  if (previous.resumes.length !== person.resumes.length || previous.profile.history?.read !== person.profile.history?.read) readResumes(person);
   if (DeviceQueue.counts(person).busy.length) S.dismissed = false;
   if (!Pop.opened($('#bell'))) renderNav();
   paintProgress();

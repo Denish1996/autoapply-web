@@ -28,11 +28,13 @@ const DeviceData = (() => {
   function entries(source) {
     const pairs = Array.isArray(source) ? source : Object.entries(source || {}).map(([question,answer])=>({question,answer}));
     return pairs.filter(item=>item && typeof item.question === 'string' && typeof item.answer === 'string' &&
-      !ApplicationKit.sensitive.test(item.question)).slice(0,100).map(({question,answer})=>({
-        question:limit(question,280),answer:limit(answer,2200)
-      }));
+      !FormAnswers.secret.test(item.question)).slice(0,600).map(({question,answer,also,own,country})=>{
+        const others = (Array.isArray(also) ? also : []).map(text=>limit(text,200)).filter(Boolean).slice(0,6);
+        return {question:limit(question,400),answer:limit(answer,2200),...(others.length ? {also:others} : {}),...(own === true || FormAnswers.intimate(question) ? {own:true} : {}),...(/^[A-Z]{2}$/.test(country || '') ? {country} : {})};
+      });
   }
-  function fromRecord(raw) {
+  /** answers: filled with what each application contained, by the id its job gets here. */
+  function fromRecord(raw, answers = new Map()) {
     if (!raw || !raw.profile || typeof raw.profile !== 'object' || !Array.isArray(raw.jobs)) throw new Error('Not an AutoApply export.');
     const next = Desk.blank();
     next.profile = readProfile(raw.profile);
@@ -50,6 +52,7 @@ const DeviceData = (() => {
       next.values = some(raw.values,JobFacts.VALUES).slice(0,3);
     }
     if (['active','open','off'].includes(raw.status)) next.status = raw.status;
+    if (raw.learn === false) next.learn = false;
     const seen = new Set();
     for (const row of raw.jobs.slice(0,5000)) {
       if (!row || !ApplicationKit.safeLink(row.url)) continue;
@@ -66,6 +69,11 @@ const DeviceData = (() => {
         if (row.archived === true) item.archived = true;
         if (row.liked === true) item.liked = true;
         if (keep.test(row.sent?.key || '')) item.sent = {key:row.sent.key,name:limit(row.sent.name,180),tailored:row.sent.tailored === true};
+        const given = AnswerBook.clean(row.given);
+        if (given.length) {
+          item.given = {at:Number(row.submittedAt) || Date.now(),count:given.length};
+          answers.set(item.id,given);
+        }
       }
       if (state === 'submitted') {
         item.state = 'submitted';
@@ -129,9 +137,12 @@ const DeviceData = (() => {
     return out;
   }
   async function backup(person) {
-    const {profile,answers,search,values,status} = person;
-    const jobs = person.jobs.map(({url,title,company,location,state,postedAt,application_deadline,submittedAt,savedAt,stage,verifyAt,countryCode,descriptionOverride,letterOverride,notes,archived,liked,sent})=>
-      ({url,title,company,location,state,postedAt,application_deadline,submittedAt,savedAt,stage,verifyAt,countryCode,descriptionOverride,letterOverride,notes,archived,liked,...(sent && state === 'submitted' ? {sent} : {})}));
+    const {profile,answers,search,values,status,learn} = person;
+    const jobs = [];
+    for (const {id,url,title,company,location,state,postedAt,application_deadline,submittedAt,savedAt,stage,verifyAt,countryCode,descriptionOverride,letterOverride,notes,archived,liked,sent,given} of person.jobs) {
+      jobs.push({url,title,company,location,state,postedAt,application_deadline,submittedAt,savedAt,stage,verifyAt,countryCode,descriptionOverride,letterOverride,notes,archived,liked,...(sent && state === 'submitted' ? {sent} : {}),
+        ...(given ? {given:await AnswerBook.read(person.id,id)} : {})});
+    }
     const sent = [];
     for (const key of new Set(jobs.map(job => job.sent?.key).filter(Boolean))) {
       const blob = await Desk.file(person.id,key);
@@ -142,10 +153,10 @@ const DeviceData = (() => {
       const blob = await Desk.file(person.id,id);
       if (blob) resumes.push({name,targetTitles,isDefault,skills,text,data:await encode(blob)});
     }
-    return {format:'autoapply-device-v2',profile,answers,search,values,status,jobs,resumes,sent};
+    return {format:'autoapply-device-v2',profile,answers,search,values,status,learn,jobs,resumes,sent};
   }
   async function offer(raw) {
-    const next = fromRecord(raw);
+    const given = new Map(), next = fromRecord(raw,given);
     const files = filesFrom(raw);
     const copies = sentFrom(raw,next.jobs);
     const owner = S.userId, now = S.user;
@@ -163,6 +174,7 @@ const DeviceData = (() => {
       Object.assign(p,next);
       for (const {resume,blob} of files) storage.put(resume.id,blob);
       for (const {key,blob} of copies) storage.put(key,blob);
+      for (const [job,items] of given) storage.put(AnswerBook.fileOf(job),AnswerBook.pack(items));
     },{create:true,blobs:true});
     if (replace) {
       DeviceQueue.cancel();
@@ -233,7 +245,7 @@ const DeviceData = (() => {
 })();
 actions.backup = async () => {
   const owner = S.userId;
-  if (!await modal({title:'Export personal information?',body:'This includes your profile, saved answers, job history and résumé files. Store it privately. The export is not encrypted.',ok:'Download my data'}) || owner !== S.userId) return;
+  if (!await modal({title:'Export personal information?',body:'This includes your profile, saved answers, every tracked job with what you answered, and your résumé files. Store it privately. The export is not encrypted.',ok:'Download my data'}) || owner !== S.userId) return;
   const data = await DeviceData.backup(S.user);
   if (owner !== S.userId) return;
   download(new Blob([JSON.stringify(data)],{type:'application/json'}),'AutoApply-device.json');

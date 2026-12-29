@@ -9,7 +9,7 @@ const STATE = {
 const statusChip = state => `<span class="chip ${state === 'submitted' ? 'good' : ['verify','check','details','signin'].includes(state) ? 'warn' : ['review','tailored','ready','opened'].includes(state) ? 'accent' : ''}">${esc(STATE[state])}</span>`;
 /** The step that waits for the applicant, as a button says it. */
 function nextStep(job) {
-  if (job.state === 'details' && job.needs?.length) return job.needs.length === 1 ? 'Answer 1 question' : `Answer ${job.needs.length} questions`;
+  if (job.state === 'details' && job.needs?.length) return job.needs.some(need => need.id === '$history') ? 'Check work history' : job.needs.length === 1 ? 'Answer 1 question' : `Answer ${job.needs.length} questions`;
   if (job.capped) return 'Waiting for tomorrow';
   return {tailored:'Check résumé',ready:'Apply',signin:'Sign in',opened:'Did you submit?',review:'Review and send',verify:'Verify now',check:'Check status',details:'Add details'}[job.state] || 'Details';
 }

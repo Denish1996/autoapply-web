@@ -82,15 +82,33 @@ test('a second résumé adds to the work history and never replaces anything', (
   assert.equal(merged.work[0].company, 'Example Bank');
 });
 
-test('forms get past jobs only after the applicant has checked them', () => {
-  assert.deepEqual(plain(WorkHistory.entries(person({ profile: { history: { ...history(), at: 0 } } }))), { work: [], schools: [] });
-  const { work, schools } = WorkHistory.entries(person());
+test('past jobs nobody has checked yet say so, because Autopilot waits for that', () => {
+  assert.deepEqual(plain(WorkHistory.entries({ profile: {} })), { work: [], schools: [], checked: true });
+  const unchecked = WorkHistory.entries(person({ profile: { history: { ...history(), at: 0 } } }));
+  assert.deepEqual([unchecked.checked, unchecked.work.length, unchecked.schools.length], [false, 2, 1]);
+  const { work, schools, checked } = WorkHistory.entries(person());
+  assert.equal(checked, true);
   assert.deepEqual(plain(work.map(job => [job.title, job.from, job.current])), [['Reporting Analyst', '2021-03', true], ['Inventory Analyst', '2018', false]]);
   assert(work[0].text.startsWith('• Built Power BI'));
   assert(schools[0].levels.includes("Bachelor's Degree"));
   for (const [degree, level] of [['B.Sc. Computer Science', "Bachelor's Degree"], ['MBA', 'MBA'], ['Business Analysis Graduate Certificate', 'Graduate Certificate'], ['Ontario College Diploma', 'College Diploma'], ['Ph.D. in Physics', 'Doctorate'], ['High School Diploma', 'High School Diploma']]) assert(WorkHistory.levels(degree).includes(level), degree);
   assert(!WorkHistory.levels('Ontario College Diploma').includes("Bachelor's Degree"));
   assert.equal(WorkHistory.levels('Something else').length, 0);
+});
+
+test('a résumé is read once, and never over a work history somebody has checked', () => {
+  const file = { id: 'resume-file-1', name: 'Casey.pdf', isDefault: true };
+  const fresh = person({ resumes: [file], profile: {} });
+  assert.equal(WorkHistory.unread(fresh), file);
+  assert.equal(WorkHistory.note(fresh, file.id, history()), true);
+  assert.equal(WorkHistory.unread(fresh), null);
+  assert.deepEqual([fresh.profile.history.work.length, 'at' in fresh.profile.history, WorkHistory.entries(fresh).checked], [2, false, false]);
+  // Nothing is made for an employer from it before somebody has looked.
+  assert.equal(ResumeTailor.ready(fresh), false);
+  const checked = person({ resumes: [file] });
+  assert.equal(WorkHistory.unread(checked), null);
+  assert.equal(WorkHistory.note(checked, file.id, { work: [] }), false);
+  assert.equal(checked.profile.history.work.length, 2);
 });
 
 test('a college diploma is never matched to a high school diploma', () => {
@@ -112,6 +130,9 @@ test('past jobs on a form are left to the work history and never take general an
   applicant.profile.history = null;
   applicant.answers = [];
   assert.deepEqual(plain(Bridge.reply(applicant, posting([]), fields).fills.map(item => [item.i, item.value])), [[0, 'Example Bank'], [2, 'casey@example.invalid']]);
+  // The engine adds the entry to the label. The question is what stands before it.
+  const numbered = Bridge.checked([1, 2].map(row => field(`Company (job ${row})`, { base: 'Company', part: 'work', row })));
+  assert.deepEqual(plain(Bridge.reply(applicant, posting([]), numbered).fills.map(item => [item.i, item.value])), [[0, 'Example Bank']]);
 });
 
 test('a job in the work history answers "Have you worked for us?", its absence does not', () => {

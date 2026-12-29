@@ -274,6 +274,7 @@ const DeviceQueue = (() => {
     return edit(id,(job,person,storage) => {
       if (['approved','sending'].includes(job.state)) throw new Error('This one is being sent. Check its status first.');
       if (job.cv?.key) storage.remove(job.cv.key);
+      if (job.given) storage.remove(`given-${job.id}`);
       if (job.sent?.key && job.sent.key !== job.cv?.key && !person.resumes.some(file => file.id === job.sent.key) && !person.jobs.some(other => other.id !== id && other.sent?.key === job.sent.key)) storage.remove(job.sent.key);
       // A job that was applied to is not offered again.
       if (['submitted','check'].includes(job.state)) person.hidden = [...new Set([...person.hidden,JobSearch.identity(job)])].slice(-1000);
@@ -314,12 +315,7 @@ const DeviceQueue = (() => {
         storage.put(resume.record.id,resume.file);
         general = true;
       }
-      for (const entry of keep) {
-        const known = person.answers.find(saved => FormAnswers.key(saved.question) === FormAnswers.key(entry.question));
-        if (known) known.answer = entry.answer;
-        else person.answers.push(entry);
-        general = true;
-      }
+      if (keep.length && AnswerBook.learn(person,item,keep,[],true)) general = true;
       item.replies = {...item.replies,...replies};
       if (person.oneClick) item.auto = true;
       // New contact details change the résumé too, so it is made again below.
@@ -330,10 +326,11 @@ const DeviceQueue = (() => {
     },{blobs:!!resume});
     wake();
   }
-  function invalidate(person) {
+  /** Prepared applications are prepared again with what is new. except: the one that is being filled in right now. */
+  function invalidate(person, except = '') {
     person.settingsRevision++;
     for (const item of person.jobs) {
-      if (['details','review','approved','preparing'].includes(item.state)) {
+      if (item.id !== except && ['details','review','approved','preparing'].includes(item.state)) {
         touched(item,{state:'queued',approval:null,spec:null,note:''});
         if (!person.batch.includes(item.id)) person.batch.push(item.id);
       }
@@ -451,12 +448,18 @@ const DeviceQueue = (() => {
       });
       return;
     }
-    const marked = await update((job,p) => {
+    const marked = await update((job,p,storage) => {
       if (!stillMine(job) || (sender ? !job.auto || !p.oneClick : job.approval !== approval) || sentToday(p) >= p.search.dailyCap) return false;
       const {resumeId} = result.spec, file = resumeId && ApplicationKit.chooseResume(p,job);
       touched(job,{...(sender ? result : {}),approval,sentAt:Date.now(),state:'sending',note:'Sending directly to the employer. Waiting for a receipt…',
         sent:file ? {key:resumeId,name:file.name,tailored:file.tailored === true} : null});
-    });
+      // What the employer gets is kept with the job, answer by answer.
+      const answers = typeof AnswerBook === 'undefined' ? [] : AnswerBook.fromSpec(result.spec,file?.name,ApplicationKit.fields(p));
+      if (answers.length) {
+        storage.put(AnswerBook.fileOf(job.id),AnswerBook.pack(answers));
+        job.given = {at:Date.now(),count:answers.length};
+      }
+    },true);
     if (!marked) return;
     run.wait = 3200;
     let outcome;

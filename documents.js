@@ -35,7 +35,7 @@ VIEWS.documents = view => {
     if (tab === 'resumes' && box.lastMarkup !== before) wireFile();
   };
   function wireFile() {
-    const person = S.user, revision = person.settingsRevision;
+    const person = S.user;
     const field = $('#resumeFile'), report = $('#parseResult'), more = $('#resumeMore'), drop = $('#resumeDrop');
     let file = null, read = null, turn = 0;
     async function take(chosen) {
@@ -81,16 +81,17 @@ VIEWS.documents = view => {
       send.disabled = true;
       const item = {id:Desk.key(),name:file.name,size:file.size,targetTitles:csvWords($('#resumeTargets').value),isDefault:$('#primaryFile').checked,
         skills:Array.isArray(read.profile.skills) ? read.profile.skills.slice(0,60) : [],text:read.text || ''};
-      const profile = collect($('#suggestions'),person.profile), upload = file;
+      const suggested = $('#suggestions'), upload = file, jobs = read.history;
       try {
         busy = false;
         await editSettings((current,storage) => {
           if (!current.resumes.length) item.isDefault = true;
           if (item.isDefault) current.resumes.forEach(other => { other.isDefault = false; });
           current.resumes.push(item);
-          current.profile = profile;
+          current.profile = collect(suggested,current.profile);
+          if (item.isDefault) WorkHistory.note(current,item.id,jobs);
           storage.put(item.id,upload);
-        },true,revision);
+        },true);
         toast('Résumé saved on this device.');
         // The first résumé leads straight to the one check that tailoring needs.
         if (WorkHistory.pending(S.user) && S.user.tailor !== false) {

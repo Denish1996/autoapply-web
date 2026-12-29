@@ -57,25 +57,49 @@ const FormAnswers = (() => {
   }
   const words = value => new Set(key(value).replace(/[^\p{L}\p{N}' ]+/gu,' ').split(' ').filter(w=>w.length > 1 && !/^(?:the|a|an|of|to|for|in|on|at|and|or|you|your|do|are|is|please|this|with|our|we|us)$/.test(w)));
   const negative = value => /\b(?:not|never|without|no longer|except|don't|won't|under)\b/i.test(value);
-  function saved(person, label) {
+  // ---- answers that were given before ----
+  // Never kept, and never filled in from what was kept.
+  const secret = /\b(?:pass(?:words?|codes?|phrases?)|captchas?|otp|one[- ]time (?:code|password)|(?:security|verification|access) codes?|authenticat\w*|pin|ssn|sin|social (?:security|insurance)|passport|(?:bank |account |routing |licen[cs]e )numbers?|bank account|iban|credit card|date of birth|birth ?date|secrets?|tokens?|signature)\b/i;
+  // Names and places written with a capital. "Have you worked for Acme?" is not "Have you worked for Mockco?".
+  const proper = value => new Set([...tidy(value).matchAll(/(?<=[\p{L}\p{N},;:)] )\p{Lu}[\p{L}\p{N}&.'’-]*/gu)].map(([word])=>key(word).replace(/[^\p{L}\p{N}' ]+/gu,'')));
+  /** Do these two say opposite things? "Yes" and "No", or "I am a veteran" and "I am not a veteran". */
+  function opposite(a, b) {
+    const [x,y] = [a,b].map(text=>/^(?:yes|no)\b/.exec(plain(text))?.[0]);
+    if (x && y) return x !== y;
+    if (negative(plain(a)) === negative(plain(b)) || declines.test(a) || declines.test(b)) return false;
+    const [p,q] = [a,b].map(text=>[...words(text)].filter(word=>!negative(word)).sort().join(' '));
+    return !!p && p === q;
+  }
+  /** An answer and the others that may stand in for it where a form does not offer it. Never the opposite. */
+  const agreeing = (first, others) => [...new Set([first,...others.filter(text=>!opposite(first,text))])];
+  const variants = entry => {
+    const [first,...others] = [entry.answer,...(Array.isArray(entry.also) ? entry.also : [])].map(text=>String(text).trim()).filter(Boolean);
+    return agreeing(first,others);
+  };
+  /** What was answered to this question before: the latest answer first, then the others that were given to it.
+      loose: the same question in slightly other words counts too. Never for anything personal. */
+  function saved(person, label, item, loose = true) {
     const wanted = key(label);
-    if (!wanted) return '';
-    const answers = (person.answers || []).filter(entry=>entry?.question && entry.answer);
+    if (!wanted || secret.test(label)) return null;
+    const country = item ? ApplicationMaterials.countryFor(item) : '';
+    const answers = (person.answers || []).filter(entry=>entry?.question && entry.answer && (!entry.country || entry.country === country));
     const exact = answers.find(entry=>key(entry.question) === wanted);
-    if (exact) return exact.answer.trim();
+    if (exact || !loose) return exact ? variants(exact) : null;
     const target = words(label);
-    if (target.size < 4) return '';
+    if (target.size < 4) return null;
     let best;
     for (const entry of answers) {
-      if (negative(entry.question) !== negative(label)) continue;
+      if (entry.own || entry.country || negative(entry.question) !== negative(label)) continue;
       const other = words(entry.question);
       const digits = set => [...set].filter(w=>/\d/.test(w)).sort().join();
       if (other.size < 4 || digits(other) !== digits(target)) continue;
+      const names = new Set([...proper(label),...proper(entry.question)]);
+      if ([...names].some(word=>word && target.has(word) !== other.has(word))) continue;
       const shared = [...target].filter(w=>other.has(w)).length;
       const score = shared/(target.size + other.size - shared);
-      if (score >= .8 && score > (best?.score || 0)) best = {score,answer:entry.answer.trim()};
+      if (score >= .8 && score > (best?.score || 0)) best = {score,entry};
     }
-    return best?.answer || '';
+    return best ? variants(best.entry) : null;
   }
   const byAutocomplete = {'given-name':'first','family-name':'last',name:'full',email:'email',tel:'phone','tel-national':'phone',
     'postal-code':'postal','street-address':'address','address-line1':'address','address-level2':'city','address-level1':'state',
@@ -108,7 +132,7 @@ const FormAnswers = (() => {
     ['field',/^(?:field(?:\(s\))? of study|discipline|major|area of study|program)$/],
     ['graduated',/^(?:graduation year|year of graduation|end date year|expected graduation year)$/],
     ['pronouns',/^(?:your |preferred |what are your )?(?:preferred )?pronouns$/],
-    ['skills',/^(?:key |top |your |relevant )?skills$/]
+    ['skills',/^(?:type to add |add |key |top |your |relevant )?skills$/]
   ];
   function values(person) {
     const p = person.profile;
@@ -168,6 +192,30 @@ const FormAnswers = (() => {
   }
   // ---- choosing from a list, dates and numbers ----
   const plain = value => tidy(value).toLowerCase().replace(/[’‘]/g,"'").replace(/[^\p{L}\p{N}+' ]+/gu,' ').replace(/\s+/g,' ').trim();
+  /** "5 or more", "Under 2", "3 to 5 years" or "$80,000 - $99,999" as the numbers it means, or null. */
+  function rangeOf(text) {
+    const say = tidy(text).toLowerCase().replace(/(\d),(?=\d{3}(?:\D|$))/g,'$1').replace(/(\d)\s?k\b/g,'$1000').replace(/[$€£]/g,'');
+    if (/\bmonths?\b|%/.test(say)) return null;
+    const [,low,high] = /(\d+(?:\.\d+)?)\s*(?:years?|yrs?)?\s*(?:-|–|—|to|and)\s*(\d+(?:\.\d+)?)/.exec(say) || [];
+    if (high) return {min:Number(low),max:Number(high)};
+    const numbers = say.match(/\d+(?:\.\d+)?/g) || [];
+    if (numbers.length !== 1) return /^(?:none|no experience|zero)$/.test(say) ? {min:0,max:0} : null;
+    const n = Number(numbers[0]);
+    if (/\b(?:under|less than|fewer than|below|up to|at most|maximum)\b|</.test(say)) return {min:0,max:n};
+    if (/\b(?:over|more than|above|greater than|at least|minimum|or more|plus|or (?:above|over|greater)|and (?:above|over|more|up))\b|\+|>/.test(say)) return {min:n,max:Infinity};
+    return /^\D{0,14}\d+(?:\.\d+)?\s*(?:years?|yrs?)?\W*$/.test(say) ? {min:n,max:n} : null;
+  }
+  /** The one option that means the same numbers. It never claims more than was answered. */
+  function sameRange(options, wants) {
+    const spans = options.map(rangeOf);
+    if (spans.filter(span => span && span.min !== span.max).length < 2) return -1;
+    for (const wanted of wants.map(rangeOf).filter(Boolean)) {
+      const near = (a, b) => a === b || Math.abs(a - b) <= (a < 100 ? 1 : 0);
+      const hits = spans.flatMap((span,i) => span && (wanted.min === wanted.max ? wanted.min >= span.min && wanted.min <= span.max : near(span.min,wanted.min) && near(span.max,wanted.max)) ? [i] : []);
+      if (hits.length === 1) return hits[0];
+    }
+    return -1;
+  }
   /** Index of the one option that says the same thing, or -1. Mirrors the bookmark's own matching. */
   function pick(options, wants) {
     const list = options.map(plain);
@@ -190,7 +238,7 @@ const FormAnswers = (() => {
       const inside = wanted.length > 3 ? only(text=>` ${text} `.includes(` ${wanted} `),wanted) : -1;
       if (inside >= 0) return inside;
     }
-    return -1;
+    return sameRange(options,wants);
   }
   const counted = {one:1,two:2,three:3,four:4,five:5,six:6,eight:8,ten:10,twelve:12,a:1};
   const isoDay = date => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
@@ -235,8 +283,7 @@ const FormAnswers = (() => {
     if (target && !here && target !== company) return null;
     const same = name => name.length > 1 && (` ${name} `.includes(` ${company} `) || ` ${company} `.includes(` ${name} `));
     // A job in the work history is a sure yes. That none is there proves nothing.
-    const {history} = person.profile;
-    if (history?.at && (history.work || []).some(job=>same(employerName(job.company)))) return 'Yes';
+    if ((person.profile.history?.work || []).some(job=>same(employerName(job.company)))) return 'Yes';
     if (typeof screen.pastEmployers !== 'string' || !screen.pastEmployers.trim()) return null;
     const listed = screen.pastEmployers.split(/[,;\n]+/).map(employerName).filter(Boolean);
     if (/^(?:none|no|n a|never)$/.test(listed.join(' '))) return 'No';
@@ -253,7 +300,8 @@ const FormAnswers = (() => {
     if (choice && screen.eeo === 'decline' && (eeoTopic.test(label) || options.filter(option=>eeoTopic.test(option)).length > 1) && !/\baccommodat\w*/i.test(label)) {
       const hits = options.filter(option=>declines.test(option));
       if (hits.length === 1) return {value:hits[0],wants:[hits[0]],type:'eeo'};
-      if (!options.length && field.kind === 'combo') return {value:'Prefer not to say',type:'eeo',wants:['I don\'t wish to answer','I do not wish to answer','I do not want to answer','Decline to self-identify','Decline To Self Identify','Prefer not to say','I prefer not to say','I prefer not to answer']};
+      if (!options.length && field.kind === 'combo') return {value:'Prefer not to say',type:'eeo',wants:['I don\'t wish to answer','I do not wish to answer','I do not want to answer','Decline to self-identify','Decline To Self Identify','Prefer not to say','I prefer not to say','I prefer not to answer',
+        'I choose not to disclose','Choose not to disclose','I do not wish to disclose','Prefer not to disclose','I prefer not to disclose','Not disclosed','Not specified','Decline to answer','Decline to state','I choose not to self-identify','Prefer not to answer']};
     }
     const past = pastEmployer(person,label,item);
     return past ? {value:past,wants:[past],type:'past'} : null;
@@ -274,13 +322,30 @@ const FormAnswers = (() => {
     const asked = tell(periods,label);
     return !(amount != null && !tell(periods,value) && (asked === 'hour' && amount > 400 || asked === 'month' && amount > 25000 || asked === 'year' && amount < 1000));
   }
-  /** One field → {value, wants, type}, or {skip:'yours'|'unknown'}. */
+  /** One field → {value, wants, type}, or {skip:'yours'|'unknown'}. An answer the applicant gave to exactly
+      this question comes first. The others they gave to it, and what the profile says, are tried after it. */
   function answer(person, field, item = {}) {
+    const label = tidy(field.label).slice(0,600);
+    const given = field.kind === 'file' ? null : saved(person,label,item,false)?.map(text=>suited(field,text)).filter(Boolean);
+    const found = derive(person,field,item,!given?.length);
+    if (!given?.length) return found;
+    const more = listKinds.includes(field.kind) && field.kind !== 'agree' && found.wants || [];
+    return {value:given[0],wants:agreeing(given[0],[...given.slice(1),...more]),type:'saved'};
+  }
+  /** A saved answer the way this field takes it, or nothing. */
+  function suited(field, text) {
+    if (field.type === 'number') return numberFrom(text) == null ? '' : String(numberFrom(text));
+    if (field.type === 'date') return dateFrom(text);
+    return field.max && text.length > field.max ? '' : text;
+  }
+  /** The answer from standing choices, similar questions and the profile. again: also from answers that were given before. */
+  function derive(person, field, item, again = true) {
     const label = tidy(field.label).slice(0,600);
     const about = `${label} ${tidy(field.hint)}`;
     if (field.kind === 'file') {
-      if (/\bcover\b|motivation letter/i.test(about)) return {type:'letterFile'};
-      if (/\b(?:resume|résumé|resumé|cv|curriculum vitae)\b/i.test(about.replace(/[_-]/g,' '))) return {type:'resume'};
+      const said = about.replace(/(\p{Ll})(\p{Lu})/gu,'$1 $2').replace(/[_-]/g,' ');
+      if (/\bcover\b|motivation letter/i.test(said)) return {type:'letterFile'};
+      if (/\b(?:resume|résumé|resumé|cv|curriculum vitae)\b/i.test(said)) return {type:'resume'};
       return {skip:'unknown'};
     }
     if (!label) return {skip:'unknown'};
@@ -296,19 +361,12 @@ const FormAnswers = (() => {
       const value = eligibility(person,label,item);
       return value ? {value,wants:[value],type:'eligibility'} : {skip:'unknown'};
     }
-    const reply = saved(person,label);
-    if (reply) return {value:reply,wants:[reply],type:'saved'};
+    const reply = again && saved(person,label,item)?.map(text=>suited(field,text)).filter(Boolean);
+    if (reply?.length) return {value:reply[0],wants:reply,type:'saved'};
     const screened = screening(person,label,item);
     if (screened) return {value:screened,wants:[screened],type:'screening'};
     if (field.kind === 'textarea' && (/\bcover letter\b/i.test(label) || /\bcover letter\b/i.test(field.placeholder || ''))) return {type:'letter'};
-    const auto = String(field.autocomplete || '').toLowerCase().split(' ').pop();
-    const normalized = key(label);
-    // "Select your province. Choose Other if you live abroad." asks what its first sentence asks.
-    const lead = key(label.split(/(?<=[a-z)][.?!])\s+(?=[A-Z])/)[0]).replace(/[.:]+$/,'');
-    const known = text => text.length <= 140 && patterns.find(([,test])=>test.test(text))?.[0];
-    let type = known(normalized) || known(lead);
-    if (!type && Object.hasOwn(byAutocomplete,auto)) type = byAutocomplete[auto];
-    if (!type && field.kind === 'text' && field.type === 'email') type = 'email';
+    const type = fact(field);
     if (!type) return {skip:'unknown'};
     let value = values(person)[type];
     if (!value) return {skip:'unknown',type};
@@ -330,13 +388,35 @@ const FormAnswers = (() => {
     if (type === 'place' && field.options?.length) wants.push(...wording('country',person.profile.location?.country || '',person));
     return {value,type,wants};
   }
+  /** Which part of the profile a field asks for, or nothing. */
+  function fact(field) {
+    const label = tidy(field.label).slice(0,600);
+    const auto = String(field.autocomplete || '').toLowerCase().split(' ').pop();
+    const normalized = key(label);
+    // "Select your province. Choose Other if you live abroad." asks what its first sentence asks.
+    const lead = key(label.split(/(?<=[a-z)][.?!])\s+(?=[A-Z])/)[0]).replace(/[.:]+$/,'');
+    const known = text => text.length <= 140 && patterns.find(([,test])=>test.test(text))?.[0];
+    return known(normalized) || known(lead) || Object.hasOwn(byAutocomplete,auto) && byAutocomplete[auto] || (field.kind === 'text' && field.type === 'email' ? 'email' : '');
+  }
+  // One word alone, or a line that belongs to the question before it, asks something else on every form.
+  const vague = /^(?:others?|details?|comments?|notes?|description|additional (?:information|comments|details)|date|name|full name|title|role|position|company|employer|from|to|start|end|message|url|link|website|type|reference|number|relationship|value|yes|no|reason|language|level|address)$/;
+  const dependent = /^(?:if (?:yes|so|no|not|applicable|you|other|any|selected|checked)\b|(?:please )?(?:explain|specify|elaborate|provide details|describe|list|give details)\b.{0,30}$)/i;
+  const motive = /\b(?:why|tell us|cover letter|motivat\w*|interests? you|excite\w*|this (?:role|position|job|company|team|opportunity))\b/i;
+  /** May an answer the applicant gave to this be filled in on another form? Not what they wrote for one employer. */
+  function lasting(field) {
+    const label = tidy(field.label), text = key(label);
+    if (['file','agree'].includes(field.kind) || text.length < 3 || label.length > 400 || secret.test(label) || vague.test(text) || dependent.test(label)) return false;
+    return !(['text','textarea'].includes(field.kind) && motive.test(label));
+  }
+  /** Gender, health, consent and the like. Kept only as the answer to exactly the same question. */
+  const intimate = label => sensitive.test(label) || personal.test(label);
   // Worth asking the applicant once: a real, reusable question we could not answer.
   function reusable(field) {
     const label = tidy(field.label);
     if (field.kind === 'file' || label.length < 8 || label.length > 280 || sensitive.test(label) || personal.test(label)) return false;
     if (scoped.test(label) || followUp.test(label)) return false;
-    if (/\b(?:why|tell us|cover letter|motivat\w*|interests? you|excite\w*|this (?:role|position|job|company|team))\b/i.test(label)) return false;
+    if (motive.test(label)) return false;
     return label.includes('?') || label.split(' ').length >= 3;
   }
-  return {answer,reusable,tidy,key,eligibility,saved,pick,dateFrom,numberFrom};
+  return {answer,reusable,lasting,intimate,fact,values,countriesIn,secret,tidy,key,eligibility,saved,opposite,agreeing,pick,dateFrom,numberFrom};
 })();

@@ -11,7 +11,7 @@
 - **Tracker** is a board from Saved to Offer, or a list. Drag cards, archive them, add applications you made elsewhere, export a spreadsheet.
 - **Documents** keeps your résumé files, the résumés made for jobs and the cover letters.
 - **Referrals** reads the contacts file you download from LinkedIn and shows who works where. It drafts a message and links to LinkedIn searches for recruiters and alumni. Nothing is read from LinkedIn itself.
-- Behind the initials: **Profile**, **Personal info** (contact details and form answers), **Job preferences**, **Settings and data**, **Report a problem**.
+- Behind the initials: **Profile**, **Personal info** (contact details and screening), **Job preferences**, **Saved answers** (what employers asked and what you answered), **Settings and data**, **Report a problem**.
 
 New people answer a few questions first: places, résumé, details, level, what they value, work permit, and how AutoApply should apply.
 
@@ -23,17 +23,25 @@ New people answer a few questions first: places, résumé, details, level, what 
 
 ## A résumé for each job
 
-- **Work history.** AutoApply reads a PDF or Word résumé into jobs, schools, projects and certificates. Nothing uses it until you have checked it once. After that, tailored résumés and forms that ask for past jobs one by one use it. Add months to the dates if you can, because many forms want them.
+- **Work history.** AutoApply reads a PDF or Word résumé into jobs, schools, projects and certificates. Forms that ask for past jobs one by one are filled in from it. Beside you that works right away, because you see every field. Autopilot and tailored résumés wait until you have checked it once. Add months to the dates if you can, because many forms want them.
 - **Keywords.** An open job shows which words of its posting are on your résumé and which are not. Press the ones you do have and they are saved for every later application.
 - **Tailored résumé.** The points and skills closest to the posting go first and weak ones are left out, within two pages. Every line is your own wording. Employers, titles and dates never change and nothing is added. A posting that says too little gets your own file, or you paste its description.
 - **Review before sending.** On unless you switch it off. Applications with a tailored résumé wait under **Autopilot** until you approve them, one by one or all at once. You can switch lines on and off, or send your own file instead.
-- **What they received.** Each application keeps a copy of the file that employer got.
+- **What they received.** Each application keeps a copy of the file that employer got, and every answer that was on the form.
+
+## Your answers
+
+- When you go on from a page of a form, AutoApply notes what that page held. It is kept with the application: open one in the tracker and look under **What you answered**.
+- What you typed or chose yourself is used again. The newest answer to a question goes first the next time.
+- Employers word their lists differently, so earlier answers to the same question stay behind the newest one. When a form does not offer the first, the others are tried. You can add more, reorder and remove them under **Saved answers**.
+- Personal questions such as gender, health and consent are repeated only where exactly the same question comes back. A work permit answer counts only for the country it was given for.
+- Never kept: passwords, codes, identity numbers, dates of birth, signatures. Texts written for one employer stay with that application.
 
 ## The browser extension
 
 [`extension/`](extension) is a Manifest V3 extension for Chrome, Edge and other Chromium browsers on a computer. It works in two ways.
 
-- **Beside you.** On the page of a job at a common hiring system, a panel opens at the right. It shows how your résumé fits, makes one for that job, fills in the page, lists every field with what is left, and moves the form on when you press its button. New answers you type are remembered if you want that. You press Submit. It works while the AutoApply website is closed: a hidden page of the site without network access (`copilot.html`) answers from this browser’s storage.
+- **Beside you.** On the page of a job at a common hiring system, a panel opens at the right. It shows how your résumé fits and makes one for that job. When the form opens it goes through the page once, then lists the questions that need you, in full. It keeps still until you press **Continue application** or the page’s own button; then the next page gets its turn. It stops the moment you type and does not touch what you typed. You press Submit. Drag the panel’s edge to change its width. It works while the AutoApply website is closed: a hidden page of the site without network access (`copilot.html`) answers from this browser’s storage.
 - **By itself.** **Autopilot** on a job opens the employer’s form in a background tab, fills it in, creates or signs in to the employer account if one is needed, and presses Submit. This needs the website open, your standing go-ahead, and room under the daily limit.
 
 Details:
@@ -41,7 +49,8 @@ Details:
 - `extension-link.js` and `copilot.js` on the site answer the extension. Answers, past jobs, the daily limit, Stop and the choice to submit are read there each time. The extension stores no personal details.
 - `panel.js` draws, `runner.js` works on the form, `guide.js` notices job pages on the hiring systems in the manifest, `background.js` connects them.
 - The job is marked as sending before Autopilot presses the last button, so an unclear result is never sent twice. It counts as applied only after the employer’s confirmation page.
-- Security checks are left to the applicant: the tab waits and carries on afterwards.
+- Security checks are left to the applicant: the tab waits and carries on afterwards. It also waits when you start typing in its tab.
+- Every past job and school gets an entry of its own. An entry is matched to the work history by employer, title and dates, so nothing is entered twice, and one that a site filled in wrongly from the résumé is put right.
 - `extension/engine.js` is a copy of `autofill-engine.js`. A test keeps them equal.
 - To use it before it is in a store: [download it](https://denish1996.github.io/autoapply-web/downloads/autoapply-extension.zip), unzip it, open `chrome://extensions`, turn on Developer mode, choose **Load unpacked** and pick the unzipped folder. The same zip goes to the Chrome Web Store. It holds the contents of `extension/`; make it again when they change. A test compares the two. After publishing, put the store address in `listing` in `extension-link.js`. The **Browser extension** page then appears for everyone.
 
@@ -78,4 +87,4 @@ Plain JavaScript with no build step. Run `node --test` for search, places, posti
 - `home.js`, `matches.js`, `jobs.js`, `autopilot.js`, `tracker.js`, `documents.js`, `people.js`, `profiles.js`, `onboarding.js`, `admin.js` and `plans.js` are the pages. `job-view.js` shows one posting, `application.js` one application.
 - `job-facts.js` reads level, field, pay, schooling and benefits from a posting. `places-v1.js` knows cities and their other names.
 - `resume-reader.js` turns a PDF or Word file into a work history. `job-keywords.js` finds the words of `skill-list-v1.js` in postings and résumés. `resume-tailor.js` chooses and orders the lines for one job, `resume-file.js` lays them out, and `resume-review.js` shows them for approval.
-- `autofill-engine.js` fills forms, for the bookmark and, as a copy, for the extension.
+- `autofill-engine.js` reads and fills forms, for the extension (as a copy) and for the bookmark. The bookmark carries `autofill-button.js`, a compact form of it, because Safari and Firefox do nothing with a bookmark of more than 65,536 characters. After changing the engine run `npm install --no-save terser`, then `node make-button.mjs`. A test checks that both belong together. `form-answers.js` decides which saved detail answers a question. `answer-book.js` keeps the answers people give, for the next form and with each application.

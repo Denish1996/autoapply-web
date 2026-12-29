@@ -11,7 +11,7 @@
 <main>
   <section id="welcome" hidden>
     <h2>It’s installed</h2>
-    <ol><li>Open AutoApply and sign in once in this browser.</li><li>Open any job on an employer’s site. The panel appears beside it.</li><li>Press <b>Autofill this page</b>, look it over and submit.</li></ol>
+    <ol><li>Open AutoApply and sign in once in this browser.</li><li>Open any job on an employer’s site. The panel appears beside it.</li><li>Press <b>Start application</b>. Each page is filled in once. Look it over, press <b>Continue application</b>, and submit at the end.</li></ol>
     <p>Or press <b>Autopilot</b> on a job in AutoApply. The form is then filled in and sent in a background tab, and you are asked only when something needs you.</p>
   </section>
   <section id="here"><button id="panel" class="main wide" type="button">Fill in this page</button><p id="hereNote" class="empty" role="status"></p></section>
@@ -19,6 +19,7 @@
   <details id="settings" open>
     <summary>Settings</summary>
     <label class="option between"><span>Side panel on job pages<small>On Greenhouse, Lever, Workday and other hiring systems.</small></span><select id="mode"><option value="open">Open</option><option value="tab">Small tab</option><option value="off">Off</option></select></label>
+    <label class="option"><input type="checkbox" id="alone"><span>Start filling in by itself<small>When you open an application form. Each new page is filled in once. It stops when you type.</small></span></label>
     <label class="option"><input type="checkbox" id="everywhere"><span>All employer career sites<small>For employers that host the form on their own website. It is used only for jobs you open from AutoApply.</small></span></label>
     <label class="option"><input type="checkbox" id="gmail"><span>Read verification codes from Gmail<small>Only while an Autopilot form waits for a code. It checks the subject and preview of unread inbox emails for the address you apply with. Nothing is saved or sent anywhere.</small></span></label>
     <p id="problem" role="alert" hidden></p>

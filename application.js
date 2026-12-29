@@ -66,7 +66,7 @@ function materialView(item) {
     ${hits.length ? `<h2>Employer questions</h2><div class="copy-set">${hits.map(([q,value])=>value ? copyRow(q,value) :
       `<div class="copy-row"><div>${esc(q)}</div><small class="muted">Answer on site</small></div>`).join('')}</div>` : ''}
     ${!hits.length && screening.length ? `<h2>Saved screening answers for this job</h2><div class="copy-set">${screening.map(([q,a])=>copyRow(q,a)).join('')}</div>` : ''}
-    ${answers.length ? `<details><summary>More saved answers · ${answers.length}</summary>${answers.map(([q,a])=>copyRow(q,a)).join('')}</details>` : ''}
+    ${answers.length ? `<details><summary>More saved answers · ${answers.length}</summary>${answers.slice(-60).map(([q,a])=>copyRow(q,a)).join('')}<p>${linkTo('answers','All saved answers')}</p></details>` : ''}
     ${letterView(person,item,letterOpen)}`;
 }
 function letterView(person,item,open) {
@@ -163,14 +163,21 @@ function needsView(item) {
     const type = {email:'email',phone:'tel',date:'date',number:'number'}[need.kind] || 'text';
     return `<input ${id} type="${type}" ${type === 'number' ? 'step="any"' : ''} required maxlength="${need.max || 600}" value="${esc(given || '')}">`;
   };
+  // Some employers write a page of text around a question. It can be read here too.
+  const around = need => need.about && need.about.length > need.label.length + 20 ? `<details class="need-about"><summary>Read the whole text</summary><p>${esc(need.about)}</p></details>` : '';
   const row = need => need.kind === 'agree'
-    ? `<label class="check need-agree"><input type="checkbox" name="${esc(name(need.id))}" required><span>${esc(need.label)}</span></label>`
-    : need.kind === 'multi' ? `<div class="f"><span>${esc(need.label)}</span>${control(need)}</div>`
-    : `<label class="f"><span>${esc(need.label)}</span>${control(need)}</label>`;
+    ? `<div><label class="check need-agree"><input type="checkbox" name="${esc(name(need.id))}" required><span>${esc(need.label)}</span></label>${around(need)}</div>`
+    : need.kind === 'multi' ? `<div class="f"><span>${esc(need.label)}</span>${control(need)}${around(need)}</div>`
+    : `<div><label class="f"><span>${esc(need.label)}${need.wrong ? ' <small class="bad">The form did not take the answer before.</small>' : ''}</span>${control(need)}</label>${around(need)}</div>`;
+  if (item.needs.some(need=>need.id === '$history')) {
+    const found = WorkHistory.sum(S.user.profile.history);
+    return `<section class="handoff"><h2>Check your work history once</h2><p>${esc(item.company)} asks for your past jobs and schools. ${found ? `AutoApply read ${esc(found)} from your résumé.` : 'Add yours.'} Look them over once. Then they are filled in here and on every other form.</p>
+      <div class="row steps">${tabButton('history','Check my work history','primary')}${button('leaveDirect','Finish on the employer’s site instead','ghost',item.id)}</div></section>`;
+  }
   const account = item.needs.every(need=>need.id === '$password' || need.id.startsWith('$site:'));
-  const reuse = item.needs.some(need=>!need.id.startsWith('$') && FormAnswers.reusable({label:need.label,kind:need.kind}));
+  const reuse = item.needs.some(need=>!need.id.startsWith('$') && FormAnswers.lasting({label:need.label,kind:need.kind}));
   return `<section class="handoff"><h2>${account ? 'This employer needs an account' : item.needs.length === 1 ? 'One answer and it’s sent' : `${item.needs.length} answers and it’s sent`}</h2>
-    <p>${account ? 'AutoApply creates it or signs in, then carries on with the form.' : `${esc(item.company)} requires ${item.needs.length === 1 ? 'this' : 'these'}. Everything else is filled in.`}${country ? ` The job is in ${esc(country)}.` : ''}${item.needs.some(need=>need.wrong) ? ' The form did not accept what was entered before.' : ''}</p>
+    <p>${account ? 'AutoApply creates it or signs in, then carries on with the form.' : `${esc(item.company)} requires ${item.needs.length === 1 ? 'this' : 'these'}. Everything else is filled in.`}${country ? ` The job is in ${esc(country)}.` : ''}</p>
     ${item.needs.some(need=>need.id === '$password' || need.id.startsWith('$site:')) ? '<p class="fine">The password stays encrypted in this browser and is typed only into employer sign-up and sign-in pages.</p>' : ''}
     <form id="needsForm" class="needs">${item.needs.map(row).join('')}
       ${reuse ? '<label class="check"><input type="checkbox" id="keepAnswers" checked><span>Remember these answers for other applications</span></label>' : ''}
@@ -187,7 +194,7 @@ async function submitNeeds(item, form) {
       const chosen = [...form.querySelectorAll(`[data-multi-need="${CSS.escape(need.id)}"] input:checked`)].map(box=>box.value);
       if (!chosen.length) throw new Error(`Choose at least one: ${need.label.slice(0,80)}`);
       answer.replies[need.id] = chosen;
-      if (keep && FormAnswers.reusable(need)) answer.keep.push({question:need.label.slice(0,280),answer:chosen.join('; ')});
+      if (keep) answer.keep.push({q:need.label,a:chosen.join('; '),kind:need.kind,by:'you'});
     } else if (need.kind === 'agree') answer.replies[need.id] = 'Yes';
     else if (need.id === '$name') {
       const words = field.value.trim().split(/\s+/);
@@ -208,7 +215,7 @@ async function submitNeeds(item, form) {
       const value = field.value.trim();
       if (!value) throw new Error(`Answer: ${need.label.slice(0,80)}`);
       answer.replies[need.id] = value;
-      if (keep && FormAnswers.reusable(need) && value.length <= 2200) answer.keep.push({question:need.label.slice(0,280),answer:value});
+      if (keep) answer.keep.push({q:need.label,a:value,kind:need.kind,by:'you'});
     }
   }
   await DeviceQueue.answer(item.id,answer);
@@ -324,7 +331,7 @@ function sentView(job) {
       <label class="f"><span>Where it stands</span>${stageSelect(job)}</label>
       ${quiet >= 14 ? `<p class="note">${ICON.clock}<span>No update in ${quiet} days. A short, friendly follow-up is fine now.</span></p>` : ''}
       <div class="row">${button('contacts',known ? `Message ${plural(known,'contact')}` : 'Find someone to contact','',job.id)}${job.receipt ? '' : button('unsubmit','Not submitted after all','ghost',job.id)}</div></section>
-    ${ResumeReview.received(job)}`;
+    ${ResumeReview.received(job)}${AnswerBook.view(job) || '<p class="fine" style="margin-top:14px">No answers were kept for this one.</p>'}`;
 }
 function openJob(id, focus=true) {
   const job = byId(id);
@@ -346,7 +353,7 @@ function openJob(id, focus=true) {
   document.body.classList.add('drawer-open');
   const step = posting ? '' : pending ? '<div class="card" id="drawerProgress" style="margin-top:16px"></div>' : job.state === 'submitted' ? sentView(job) :
     job.state === 'saved' ? savedView(job) + (reviewsCv(job) ? ResumeReview.panel(job) : '') + materialView(job) :
-    waiting ? (job.state === 'tailored' ? ResumeReview.panel(job) : direct ? directView(job) : job.state === 'details' && job.needs?.length ? needsView(job) + (unseenCv(job) ? ResumeReview.panel(job) : '') : employerView(job)) + materialView(job) :
+    waiting ? (job.state === 'tailored' ? ResumeReview.panel(job) : direct ? directView(job) : job.state === 'details' && job.needs?.length ? needsView(job) + (unseenCv(job) ? ResumeReview.panel(job) : '') : employerView(job)) + AnswerBook.view(job) + materialView(job) :
     `<section class="handoff"><h2>${job.state === 'closed' ? 'This posting has closed' : 'You skipped this one'}</h2><div class="row">${button('keepAgain','Move back to saved','',job.id)}</div></section>`;
   $('#drawer').innerHTML = `<div class="drawer-bg" data-do="close"></div><div class="drawer ${posting ? 'wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="jobHeading">
     <div class="row drawer-head">${statusChip(job.state)}<span class="spacer"></span>

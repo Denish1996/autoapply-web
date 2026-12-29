@@ -4,7 +4,7 @@
 // for a page that belongs to a tracked job: a known hiring system, or a site the
 // applicant has approved here once.
 const Bridge = (() => {
-  const engineVersion = 3;
+  const engineVersion = 4;
   const accountSites = /(?:^|\.)(?:myworkdayjobs|myworkdaysite|myworkday|icims|taleo|oraclecloud|successfactors|sapsf|brassring|ultipro|smartrecruiters|jobvite|dayforcehcm|avature)\.(?:com|net|eu)$/;
   const recent = 14 * 86400000;
   const tidy = FormAnswers.tidy;
@@ -18,6 +18,8 @@ const Bridge = (() => {
       if (/^(?:job-)?boards(?:\.eu)?\.greenhouse\.io$/.test(url.hostname) && url.pathname.startsWith('/embed/job_app') &&
           /^[\w-]+$/.test(board || '') && /^\d+$/.test(token || '')) return `https://job-boards.greenhouse.io/${board}/jobs/${token}`;
       url.hash = '';
+      // Workday's form has pages of its own below the posting.
+      if (/\.myworkday(?:jobs|site)\.com$/.test(url.hostname)) url.pathname = url.pathname.replace(/\/apply\/.*$/i,'');
       url.pathname = url.pathname.replace(/\/(?:c\/new|apply|application|confirmation|thanks)\/?$/i,'');
       return ApplicationKit.safeLink(url.href);
     } catch { return ''; }
@@ -38,6 +40,8 @@ const Bridge = (() => {
     }
     const person = ordered[0];
     if (!person) return {};
+    // The address names one posting, and it is not in the tracker yet. Another job at the same employer is not this one.
+    if (address && ApplicationKit.provider(address).ats) return {person,sure:false};
     const opened = person.jobs.filter(job=>live(job) && now - (job.openedAt || 0) < recent).sort((a,b)=>b.openedAt - a.openedAt);
     const sameSite = opened.filter(job=>job.formOrigin === origin || originOf(job.url) === origin);
     if (sameSite.length) return {person,job:sameSite[0],sure:sameSite.length === 1 && sameSite[0].formOrigin === origin};
@@ -55,17 +59,22 @@ const Bridge = (() => {
       const given = field.kind === 'file' ? undefined : job?.replies?.[`q:${FormAnswers.key(field.label)}`];
       if (given !== undefined && given !== '') {
         const all = Array.isArray(given);
-        return fills.push({i,value:all ? given.join('; ') : given,wants:all ? given : [given],...(all ? {all} : {})});
+        return fills.push({i,value:all ? given.join('; ') : given,wants:all ? given : FormAnswers.agreeing(String(given),FormAnswers.saved(person,field.label,job,false) || []),...(all ? {all} : {})});
       }
       // Past jobs and schools are filled in entry by entry from the work history. Without one,
       // only the first entry can be the current job.
       if (field.part && (past[field.part === 'work' ? 'work' : 'schools'].length || field.row > 1)) {
-        const known = (person.answers || []).find(entry => FormAnswers.key(entry.question) === FormAnswers.key(field.label))?.answer;
-        if (known && field.kind !== 'agree') fills.push({i,value:known,wants:[known]});
+        const known = field.kind !== 'agree' && FormAnswers.saved(person,field.label,job,false);
+        if (known) fills.push({i,value:known[0],wants:known});
         else left.push({i,why:'unknown'});
         return;
       }
-      const result = FormAnswers.answer(person,field,job);
+      const result = FormAnswers.answer(person,field.part ? {...field,label:field.base || field.label} : field,job);
+      if (result.type === 'skills' && ['combo','list'].includes(field.kind)) {
+        // One search after the other. A handful says enough.
+        const skills = (person.profile.skills || []).slice(0,8);
+        return fills.push({i,value:skills.join('; '),wants:skills,all:true});
+      }
       if (field.kind === 'agree') {
         // A lone tick box is ticked only for a standing or saved yes to exactly that.
         if (['consent','saved'].includes(result.type) && /^(?:yes|agreed?|i agree)$/i.test(result.value)) fills.push({i,value:'Yes',wants:['Yes']});
@@ -130,7 +139,7 @@ const Bridge = (() => {
     if (!Array.isArray(fields)) return [];
     const text = (value,max) => typeof value === 'string' ? value.slice(0,max) : '';
     return fields.slice(0,240).map(field=>({kind:text(field?.kind,12),type:text(field?.type,20),label:text(field?.label,600),
-      hint:text(field?.hint,300),placeholder:text(field?.placeholder,200),autocomplete:text(field?.autocomplete,80),accept:text(field?.accept,300),
+      base:text(field?.base,600),about:text(field?.about,3000),hint:text(field?.hint,300),placeholder:text(field?.placeholder,200),autocomplete:text(field?.autocomplete,80),accept:text(field?.accept,300),
       max:Number.isInteger(field?.max) && field.max > 0 ? field.max : 0,required:field?.required === true,
       part:['work','school'].includes(field?.part) ? field.part : '',row:Number.isInteger(field?.row) && field.row > 0 ? field.row : 0,
       options:(Array.isArray(field?.options) ? field.options : []).slice(0,60).map(value=>text(value,160)).filter(Boolean)}));
@@ -219,7 +228,7 @@ if (typeof window !== 'undefined' && document.getElementById('view')) (() => {
     // Only for a form that has a place for past jobs or schools.
     const past = message.history === true ? WorkHistory.entries(person) : null;
     send(origin,{type:'answers',person:nameOf(person),fills:result.fills,left:[...result.left,...attached.missing],files:attached.out,
-      ...(past?.work.length || past?.schools.length ? {history:past} : past ? {tip:'Check your work history once in AutoApply under Résumés. Then it fills in past jobs too.'} : {}),
+      ...(past?.work.length || past?.schools.length ? {history:past,...(past.checked ? {} : {tip:'Your past jobs were read from your résumé. Check them once in AutoApply under Work history.'})} : past ? {tip:'Add your past jobs once in AutoApply under Work history. Then it fills them in too.'} : {}),
       auto:person.autoSubmit === true,...secret,
       update:Number(message.v) < Bridge.engineVersion},attached.out.map(file=>file.bytes));
   }
