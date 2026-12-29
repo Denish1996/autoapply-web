@@ -98,7 +98,7 @@ const CareerIndex = (() => {
       session.notify();
     };
     try {
-      worker ||= new Worker('./career-index-v1.js?v=12');
+      worker ||= new Worker('./career-index-v1.js?v=13');
       timer = setTimeout(fail,30000);
       worker.onerror = fail;
       worker.onmessage = async event => {

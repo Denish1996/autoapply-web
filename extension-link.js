@@ -215,7 +215,9 @@ const Extension = (() => {
       case 'history': {
         // A résumé that was just added may not have been read yet.
         if (WorkHistory.unread(person)) await WorkHistory.readJobs(person).catch(() => {});
-        const history = WorkHistory.entries(await Desk.get(run.person) || person);
+        const latest = await Desk.get(run.person) || person, history = WorkHistory.entries(latest);
+        // Only the open website can read a résumé. The panel says what to do.
+        if (!history.work.length && !history.schools.length) return {history,tip:WorkHistory.unread(latest) ? 'unread' : 'none'};
         // Before 2.1 the extension could not tell that nobody has looked at these yet, and Autopilot would have sent them.
         return {history:history.checked || job.guided || !older(message.version,'2.1.0') ? history : {work:[],schools:[]}};
       }

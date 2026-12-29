@@ -164,6 +164,15 @@ test('Autopilot never sends past jobs that nobody has checked, whatever the vers
   assert.deepEqual([['2.0.1', '2.1.0'], ['2.1.0', '2.1.0'], ['2.10.0', '2.9.0'], ['1.9.9', '2.0.0']].map(([a, b]) => Extension.older(a, b)), [true, false, false, true]);
 });
 
+test('the panel learns why there are no past jobs to fill in', async () => {
+  const file = { id: 'resume-file-1', name: 'Casey.pdf', isDefault: true };
+  const people = { unread: person({ jobs: [job({ guided: true, state: 'opened' })], resumes: [file] }), none: person({ jobs: [job({ guided: true, state: 'opened' })] }) };
+  const { ask } = site(people);
+  const reply = name => ask({ what: 'history', version: '2.1.0', run: { person: name, job: 'job', attempt: 'a' } });
+  // Only the open website can read a résumé.
+  assert.deepEqual([(await reply('unread')).tip, (await reply('none')).tip], ['unread', 'none']);
+});
+
 test('answers given for one application come first and only fill the matching question', () => {
   const { Bridge, FormAnswers } = site();
   const fields = Bridge.checked([{ kind: 'text', type: 'text', label: 'Favourite tool?', required: true }, { kind: 'text', type: 'text', label: 'Given Name(s)', required: true }]);

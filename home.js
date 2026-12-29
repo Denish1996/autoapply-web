@@ -11,7 +11,10 @@ const Setup = (() => {
       {id:'pilot',tab:'autopilot',title:'Turn on Autopilot',text:'One press fills in and sends an application.',done:person.oneClick === true},
       {id:'first',tab:'matches',title:'Send your first application',text:'Start with your best match.',done:person.jobs.some(job => job.state === 'submitted')}
     ];
-    if (extensionOffered() && !matchMedia('(pointer:coarse)').matches) list.splice(5,0,{id:'extension',tab:'extension',title:'Add the browser extension',text:'It fills in forms on employers’ own websites.',done:Extension.connected()});
+    // The store updates it by itself. One that was loaded by hand has to be replaced by hand.
+    const old = Extension.connected() && !Extension.listing && Extension.older(Extension.info().version,EXTENSION_VERSION);
+    if (extensionOffered() && !matchMedia('(pointer:coarse)').matches) list.splice(5,0,{id:'extension',tab:'extension',title:old ? 'Update the browser extension' : 'Add the browser extension',
+      text:old ? `Version ${EXTENSION_VERSION} is ready.` : 'It fills in forms on employers’ own websites.',done:Extension.connected() && !old});
     return list;
   }
   /** What the profile still lacks, with a share for each part. */

@@ -265,10 +265,10 @@
   /** The applicant's jobs and schools, for a form that takes them one by one. Asked for only then. */
   async function pastJobs() {
     if (!kit.ledgers().length) return null;
-    if (!past) {
+    if (!past || past.tip) {
       const reply = await site({what:'history'});
       if (reply.stale) return null;
-      past = {work:reply.history?.work || [],schools:reply.history?.schools || [],checked:reply.history?.checked !== false};
+      past = {work:reply.history?.work || [],schools:reply.history?.schools || [],checked:reply.history?.checked !== false,tip:reply.tip || ''};
       kit.expectPast(past);
     }
     return past.work.length || past.schools.length ? past : null;
@@ -1012,10 +1012,12 @@
         left = new Map(entries.filter(entry => !entry.done && !settledFile(entry)).map(entry => [entry.key,true]));
         here = spotOf(entries);
         if (begun) passed.push(here);
-        const halted = kit.halted();
+        const halted = kit.halted(), tip = !halted && past?.tip && kit.ledgers().length ? past.tip : '';
         // Stopped is stopped. Nothing on this page is touched again until the applicant asks for it.
         busy = false;
-        panel.set({notice:'',...(halted ? {message:taken ? yours : {text:'Stopped. Nothing else is filled in on this page.'}} : {})});
+        panel.set({notice:'',...(halted ? {message:taken ? yours : {text:'Stopped. Nothing else is filled in on this page.'}} : tip ? {message:{title:'Your past jobs are not here yet',
+          text:tip === 'unread' ? 'Open AutoApply once, so it can read them from your résumé. Then press Fill the rest.' : 'Add them once in AutoApply. Then press Fill the rest.',
+          actions:[['Open AutoApply',() => call({type:'site',tab:'history'})]]}} : {})});
         paint(entries);
       }
       if (begun) await look().then(ok => ok && paint());
